@@ -3,6 +3,46 @@ import path from 'node:path';
 import { z } from 'zod';
 
 export const DEFAULT_SIMULATOR_OWNER_ID = 100_000_001;
+export const MIN_WEBHOOK_SECRET_BYTES = 32;
+export const MAX_WEBHOOK_SECRET_BYTES = 256;
+
+const PLACEHOLDER_FRAGMENTS = [
+  'replace-with',
+  'replace_with',
+  'changeme',
+  'change-me',
+  'change_me',
+  'your-secret',
+  'your_secret',
+  'your-token',
+  'your_token',
+  'example',
+  'sample',
+  'placeholder',
+  'long-random-secret',
+  'default-secret',
+  'password',
+];
+
+const TELEGRAM_WEBHOOK_SECRET_RE = /^[A-Za-z0-9_-]+$/;
+
+export function isPlaceholderOrWeakSecret(value: string, minBytes: number): string | null {
+  const bytes = Buffer.byteLength(value, 'utf8');
+  if (bytes < minBytes) {
+    return `must be at least ${minBytes} bytes (generate with: openssl rand -hex 32)`;
+  }
+  if (bytes > MAX_WEBHOOK_SECRET_BYTES) {
+    return `must be at most ${MAX_WEBHOOK_SECRET_BYTES} bytes`;
+  }
+  const lower = value.toLowerCase();
+  if (PLACEHOLDER_FRAGMENTS.some((frag) => lower.includes(frag))) {
+    return 'must not use a sample or placeholder value';
+  }
+  if (new Set(value).size < 8) {
+    return 'must contain sufficient randomness (at least 8 distinct characters)';
+  }
+  return null;
+}
 
 export function isValidTimeZone(tz: string): boolean {
   if (!tz || tz.length > 100) return false;
@@ -31,15 +71,15 @@ const boolFromEnv = z.preprocess((val) => {
 
 const envSchema = z
   .object({
-    NODE_ENV: z.preprocess(emptyToUndefined, z.string().default('development')),
+    NODE_ENV: z.preprocess(emptyToUndefined, z.string().trim().default('development')),
     BOT_TOKEN: z.preprocess(emptyToUndefined, z.string().trim().min(10).optional()),
     OWNER_TELEGRAM_ID: z.preprocess(
       emptyToUndefined,
       z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
     ),
     DATABASE_PATH: z.preprocess(emptyToUndefined, z.string().trim().min(1).default('./data/bot.db')),
-    PROVIDER: z.preprocess(emptyToUndefined, z.enum(['mock', 'live']).default('mock')),
-    DEMO_MODE: z.preprocess(emptyToUndefined, boolFromEnv.default(true)),
+    PROVIDER: z.preprocess(emptyToUndefined, z.enum(['mock', 'live']).optional()),
+    DEMO_MODE: z.preprocess(emptyToUndefined, boolFromEnv.optional()),
     POLL_INTERVAL_SEC: z.preprocess(
       emptyToUndefined,
       z.coerce.number().int().min(5).max(86_400).default(60),
@@ -64,31 +104,140 @@ const envSchema = z
         .trim()
         .url()
         .refine((u) => u.startsWith('https://') || u.startsWith('http://'), {
-          message: 'WEBHOOK_URL must use http or https',
+          message: 'WEBHOOK_URL must use https:// (or http://localhost in development)',
         })
         .optional(),
     ),
-    WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().trim().min(8).optional()),
+    WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().trim().optional()),
   })
   .superRefine((data, ctx) => {
-    if (data.BOT_TOKEN && data.OWNER_TELEGRAM_ID === undefined) {
+    const envLower = data.NODE_ENV.toLowerCase();
+    const isProd = envLower === 'production';
+
+    if (isProd) {
+      if (!data.BOT_TOKEN) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['BOT_TOKEN'],
+          message: 'BOT_TOKEN is required when NODE_ENV=production (demo simulator is disabled in production)',
+        });
+      } else {
+        const lowerTok = data.BOT_TOKEN.toLowerCase();
+        if (PLACEHOLDER_FRAGMENTS.some((frag) => lowerTok.includes(frag))) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['BOT_TOKEN'],
+            message: 'BOT_TOKEN must not be a sample or placeholder value in production',
+          });
+        }
+      }
+
+      if (data.OWNER_TELEGRAM_ID === undefined) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['OWNER_TELEGRAM_ID'],
+          message: 'OWNER_TELEGRAM_ID is required when NODE_ENV=production',
+        });
+      } else if (data.OWNER_TELEGRAM_ID === DEFAULT_SIMULATOR_OWNER_ID) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['OWNER_TELEGRAM_ID'],
+          message: `OWNER_TELEGRAM_ID must not remain the default simulator ID (${DEFAULT_SIMULATOR_OWNER_ID}) in production`,
+        });
+      }
+
+      if (data.DEMO_MODE === true) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['DEMO_MODE'],
+          message: 'DEMO_MODE=true is not permitted when NODE_ENV=production',
+        });
+      }
+
+      if (data.PROVIDER === 'mock') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['PROVIDER'],
+          message: 'PROVIDER=mock is not permitted when NODE_ENV=production; set PROVIDER=live',
+        });
+      }
+    }
+
+    if (data.BOT_TOKEN && data.OWNER_TELEGRAM_ID === undefined && !isProd) {
       ctx.addIssue({
         code: 'custom',
         path: ['OWNER_TELEGRAM_ID'],
         message: 'OWNER_TELEGRAM_ID is required when BOT_TOKEN is set',
       });
     }
-    if (data.WEBHOOK_URL && !data.WEBHOOK_SECRET) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['WEBHOOK_SECRET'],
-        message: 'WEBHOOK_SECRET (min 8 chars) is required when WEBHOOK_URL is set',
-      });
+
+    if (data.WEBHOOK_URL) {
+      let parsedUrl: URL | null = null;
+      try {
+        parsedUrl = new URL(data.WEBHOOK_URL);
+      } catch {
+        parsedUrl = null;
+      }
+
+      if (parsedUrl) {
+        if (isProd && parsedUrl.protocol !== 'https:') {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['WEBHOOK_URL'],
+            message: 'WEBHOOK_URL must use https:// when NODE_ENV=production',
+          });
+        } else if (!isProd && parsedUrl.protocol === 'http:') {
+          const host = parsedUrl.hostname.toLowerCase();
+          if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
+            ctx.addIssue({
+              code: 'custom',
+              path: ['WEBHOOK_URL'],
+              message: 'HTTP webhook URLs are only allowed for localhost/127.0.0.1 in development; use https:// otherwise',
+            });
+          }
+        }
+
+        if (isProd && (parsedUrl.hostname === 'bot.example.com' || parsedUrl.hostname.endsWith('.example.com'))) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['WEBHOOK_URL'],
+            message: 'WEBHOOK_URL must not use an example.com placeholder host in production',
+          });
+        }
+      }
+
+      if (!data.WEBHOOK_SECRET) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['WEBHOOK_SECRET'],
+          message: `WEBHOOK_SECRET (min ${MIN_WEBHOOK_SECRET_BYTES} bytes) is required when WEBHOOK_URL is set`,
+        });
+      }
+    }
+
+    if (data.WEBHOOK_SECRET !== undefined) {
+      if (!TELEGRAM_WEBHOOK_SECRET_RE.test(data.WEBHOOK_SECRET)) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['WEBHOOK_SECRET'],
+          message: 'WEBHOOK_SECRET must contain only ASCII letters, digits, underscores, and hyphens ([A-Za-z0-9_-]) per Telegram Bot API',
+        });
+      } else {
+        const weakReason = isPlaceholderOrWeakSecret(data.WEBHOOK_SECRET, MIN_WEBHOOK_SECRET_BYTES);
+        if (weakReason) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['WEBHOOK_SECRET'],
+            message: `WEBHOOK_SECRET ${weakReason}`,
+          });
+        }
+      }
     }
   });
 
 export interface AppConfig {
   nodeEnv: string;
+  isProduction: boolean;
   botToken?: string;
   ownerTelegramId: number;
   ownerIdDefaulted: boolean;
@@ -138,19 +287,26 @@ export function parseConfig(
   }
 
   const data = parsed.data;
+  const isProduction = data.NODE_ENV.toLowerCase() === 'production';
+
   if (options.requireToken && !data.BOT_TOKEN) {
     throw new Error('Invalid environment configuration:\n  - BOT_TOKEN: required in production mode');
   }
 
   const ownerIdDefaulted = data.OWNER_TELEGRAM_ID === undefined;
+  // Fail-safe defaults: production defaults to live provider & demo mode disabled.
+  const provider = data.PROVIDER ?? (isProduction ? 'live' : 'mock');
+  const demoMode = data.DEMO_MODE ?? !isProduction;
+
   return {
     nodeEnv: data.NODE_ENV,
+    isProduction,
     botToken: data.BOT_TOKEN,
     ownerTelegramId: data.OWNER_TELEGRAM_ID ?? DEFAULT_SIMULATOR_OWNER_ID,
     ownerIdDefaulted,
     databasePath: data.DATABASE_PATH,
-    provider: data.PROVIDER,
-    demoMode: data.DEMO_MODE,
+    provider,
+    demoMode,
     pollIntervalSec: data.POLL_INTERVAL_SEC,
     defaultTz: data.DEFAULT_TZ,
     logLevel: data.LOG_LEVEL,

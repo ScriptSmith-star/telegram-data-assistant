@@ -191,13 +191,38 @@ describe('admin ops commands, /simulate, /health, and webhook', () => {
     expect(b2.status).toBe('degraded');
     expect(b2.provider.state).toBe('open');
 
-    // Webhook rejects wrong/missing secret
+    // Webhook rejects missing, wrong, malformed, invalid-update, and wrong-method requests
+    const missing = await fetch(`${base}/tg/hook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(transport.makeTextUpdate({ userId: OWNER, text: '/help' })),
+    });
+    expect(missing.status).toBe(401);
+    expect(missing.headers.get('x-content-type-options')).toBe('nosniff');
+
     const bad = await fetch(`${base}/tg/hook`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': 'wrong' },
       body: JSON.stringify(transport.makeTextUpdate({ userId: OWNER, text: '/help' })),
     });
     expect(bad.status).toBe(401);
+
+    const wrongMethod = await fetch(`${base}/tg/hook`, { method: 'GET' });
+    expect(wrongMethod.status).toBe(404);
+
+    const malformed = await fetch(`${base}/tg/hook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret },
+      body: '{not-json',
+    });
+    expect(malformed.status).toBe(400);
+
+    const missingUpdateId = await fetch(`${base}/tg/hook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret },
+      body: JSON.stringify({ message: { text: 'hi' } }),
+    });
+    expect(missingUpdateId.status).toBe(400);
 
     // Webhook accepts valid secret
     const good = await fetch(`${base}/tg/hook`, {

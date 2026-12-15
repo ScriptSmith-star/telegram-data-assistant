@@ -3,6 +3,7 @@ import { syncDefaultCommands, syncUserCommands } from './bot/menu.js';
 import { createSystemClock } from './clock.js';
 import { loadConfig } from './config.js';
 import { openDatabase } from './db/index.js';
+import { acquireInstanceLock } from './db/lock.js';
 import { runMigrations } from './db/migrate.js';
 import { closeHttpServer, createHttpServer, listenHttpServer } from './http/health.js';
 import { JobScheduler } from './jobs/scheduler.js';
@@ -10,16 +11,22 @@ import { createLogger } from './logger.js';
 import { runSimulator } from './simulate.js';
 
 async function main(): Promise<void> {
-  const config = loadConfig();
+  const isProdEnv = process.env.NODE_ENV?.trim().toLowerCase() === 'production';
+  const config = loadConfig({ requireToken: isProdEnv });
 
   if (!config.botToken) {
-    console.log('No BOT_TOKEN set — starting in offline simulator mode.');
+    if (config.isProduction) {
+      throw new Error('BOT_TOKEN is required when NODE_ENV=production. Refusing to start offline simulator.');
+    }
+    console.log('No BOT_TOKEN set (non-production) — starting in offline simulator mode.');
     await runSimulator(process.argv.slice(2));
     return;
   }
 
   const logger = createLogger({ level: config.logLevel });
   const clock = createSystemClock();
+  const instanceLock = acquireInstanceLock(config.databasePath);
+  process.once('exit', () => instanceLock.release());
   const db = openDatabase(config.databasePath);
   const mig = runMigrations(db, undefined, clock.nowMs());
   logger.info(
@@ -97,6 +104,7 @@ async function main(): Promise<void> {
       logger.warn({ err }, 'Error closing database');
     }
 
+    instanceLock.release();
     clearTimeout(forceTimer);
     logger.info('Shutdown complete');
     process.exit(exitCode);

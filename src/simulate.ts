@@ -117,8 +117,9 @@ function inferMimeType(filePath: string): string {
   return 'application/octet-stream';
 }
 
-function parseCliArgs(args: string[]): { dbPath: string } {
+function parseCliArgs(args: string[]): { dbPath: string; checkCsv?: string } {
   let dbPath = ':memory:';
+  let checkCsv: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
     if (arg === '--db' && args[i + 1]) {
@@ -126,13 +127,22 @@ function parseCliArgs(args: string[]): { dbPath: string } {
       i++;
     } else if (arg?.startsWith('--db=')) {
       dbPath = arg.slice('--db='.length);
+    } else if (arg === '--check-csv' && args[i + 1]) {
+      checkCsv = args[i + 1]!;
+      i++;
+    } else if (arg?.startsWith('--check-csv=')) {
+      checkCsv = arg.slice('--check-csv='.length);
     }
   }
-  return { dbPath };
+  return { dbPath, checkCsv };
 }
 
 export async function runSimulator(args: string[] = process.argv.slice(2)): Promise<void> {
-  const { dbPath } = parseCliArgs(args);
+  if (process.env.NODE_ENV?.trim().toLowerCase() === 'production') {
+    throw new Error('Offline simulator is disabled when NODE_ENV=production.');
+  }
+
+  const { dbPath, checkCsv } = parseCliArgs(args);
   const baseConfig = loadConfig();
   const config = {
     ...baseConfig,
@@ -141,6 +151,72 @@ export async function runSimulator(args: string[] = process.argv.slice(2)): Prom
     demoMode: true,
     logLevel: (process.env.LOG_LEVEL as typeof baseConfig.logLevel | undefined) ?? 'silent',
   };
+
+  if (checkCsv !== undefined) {
+    const resolved = path.resolve(process.cwd(), checkCsv);
+    const db = openDatabase(dbPath);
+    const clock = new FakeClock(new Date());
+    const logger = createLogger({ level: 'silent', pretty: false });
+    try {
+      runMigrations(db, undefined, clock.nowMs());
+      const transport = new MockTelegramTransport();
+      const { bot, container } = createBot({ db, config, clock, logger, transport });
+      const ownerId = config.ownerTelegramId;
+      if (!fs.existsSync(resolved)) {
+        console.log(JSON.stringify({ ok: false, error: `File not found: ${resolved}` }));
+        process.exitCode = 2;
+        return;
+      }
+      const buf = fs.readFileSync(resolved);
+      const filename = path.basename(resolved);
+      await bot.handleUpdate(
+        transport.makeDocumentUpdate({
+          userId: ownerId,
+          filename,
+          content: buf,
+          mimeType: inferMimeType(filename),
+          firstName: 'Owner',
+          dateSec: Math.floor(clock.nowMs() / 1000),
+        }),
+      );
+      const reply = transport.lastMessageFor(ownerId);
+      const replyText = reply?.text ?? '';
+      const buttons = extractButtons(reply?.replyMarkup).flat;
+      const saveBtn = buttons.find((b) => b.callbackData?.startsWith('imp:save:'));
+      const sessionKey = saveBtn?.callbackData?.split(':')[2];
+      const session = sessionKey ? container.importStore.get(sessionKey, ownerId, clock.nowMs()) : undefined;
+      const errors = container.repos.events.recentErrors();
+      const errMatch = /ERR-[A-Z0-9]{6}/.exec(replyText);
+      const numericSums: Record<string, number> = {};
+      if (session) {
+        for (const col of session.summary.columnStats) {
+          if (col.numeric) {
+            numericSums[col.name] = Math.round(col.numeric.sum * 100) / 100;
+          }
+        }
+      }
+      const result = {
+        ok: Boolean(session) && errors.length === 0,
+        filename,
+        processed_records: session?.summary.rows ?? 0,
+        columns_count: session?.summary.columns ?? 0,
+        duplicate_rows: session?.summary.duplicateRows ?? 0,
+        truncated: session?.summary.truncated ?? false,
+        numeric_sums: numericSums,
+        error_events: errors.length,
+        error_ref: errMatch?.[0] ?? null,
+        reply_has_stack: replyText.includes('    at ') || replyText.includes('Error:'),
+        reply_has_raw_email: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/.test(
+          replyText.replace(/\*+@[A-Za-z0-9*.-]+/g, ''),
+        ),
+      };
+      console.log(JSON.stringify(result));
+      if (!result.ok) process.exitCode = 1;
+      return;
+    } finally {
+      if (db.open) db.close();
+    }
+  }
 
   const useColor = Boolean(process.stdout.isTTY) && !process.env.NO_COLOR;
   const c = makeAnsi(useColor);
