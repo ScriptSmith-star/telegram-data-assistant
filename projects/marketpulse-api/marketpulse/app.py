@@ -83,6 +83,12 @@ def create_app(
     cfg = settings or Settings()
     now_fn = clock_ms or (lambda: int(time.time() * 1000))
     logger = configure_logging(cfg.log_level)
+    if cfg.is_strict_env and not cfg.api_key:
+        raise ValueError(f"API_KEY is required when APP_ENV={cfg.app_env}.")
+    if not cfg.api_key:
+        logger.warning(
+            "MarketPulse API starting WITHOUT API_KEY authentication (allowed only in development/test)"
+        )
     db = Database(cfg.database_path)
     db.migrate()
 
@@ -110,6 +116,9 @@ def create_app(
         title="MarketPulse API",
         version=__version__,
         description="Resilient market/FX quotes, time-series analytics, and CSV/JSON data-profiling service.",
+        docs_url="/docs" if cfg.docs_enabled else None,
+        redoc_url="/redoc" if cfg.docs_enabled else None,
+        openapi_url="/openapi.json" if cfg.docs_enabled else None,
         lifespan=lifespan,
     )
     app.state.db = db
@@ -140,7 +149,11 @@ def create_app(
                 err_id = generate_error_id()
                 return JSONResponse(
                     status_code=429,
-                    headers={"Retry-After": str(retry_after), "X-Request-ID": req_id},
+                    headers={
+                        "Retry-After": str(retry_after),
+                        "X-Request-ID": req_id,
+                        "X-Content-Type-Options": "nosniff",
+                    },
                     content=_error_payload(
                         error_id=err_id,
                         code="RATE_LIMITED",

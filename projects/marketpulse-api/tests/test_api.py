@@ -181,3 +181,90 @@ def test_samples_sales_csv_end_to_end() -> None:
         assert up.status_code == 201
         assert up.json()["rows_count"] == 50
         assert up.json()["duplicate_rows"] == 2
+
+
+def test_production_requires_strong_non_placeholder_api_key() -> None:
+    import pytest
+    from pydantic import ValidationError
+
+    from marketpulse.config import Settings
+
+    for bad_key in (
+        "",
+        "   ",
+        "too-short-key",
+        "changeme-in-production-000000000000",
+        "replace-with-your-api-key-0000000000",
+        "sample-key-for-testing-0000000000000",
+        "z" * 48,
+    ):
+        with pytest.raises(ValidationError):
+            Settings(app_env="production", database_path=":memory:", api_key=bad_key)
+
+    with pytest.raises(ValidationError):
+        Settings(app_env="staging", database_path=":memory:", api_key="")
+
+    strong = "K9mP2vQ8xL4nR7tW1yB5cF0hJ3dG6sA9eU2iO4pZ"
+    ok_cfg = Settings(app_env="production", database_path=":memory:", api_key=strong)
+    assert ok_cfg.api_key == strong
+    assert ok_cfg.docs_enabled is False
+
+
+def test_production_auth_401_and_200_docs_disabled_and_no_key_leak(caplog: object) -> None:
+    from fastapi.testclient import TestClient
+
+    from marketpulse.app import create_app
+    from marketpulse.config import Settings
+
+    strong = "K9mP2vQ8xL4nR7tW1yB5cF0hJ3dG6sA9eU2iO4pZ"
+    wrong = "WrongSubmittedKey-MustNotAppearInLogs-99"
+    cfg = Settings(app_env="production", database_path=":memory:", api_key=strong, rate_limit_per_min=50)
+    with TestClient(create_app(cfg)) as client:
+        # Public probe only
+        h = client.get("/health")
+        assert h.status_code == 200
+        assert h.json()["auth_enabled"] is True
+
+        # OpenAPI/docs disabled in production by default
+        assert client.get("/docs").status_code == 404
+        assert client.get("/redoc").status_code == 404
+        assert client.get("/openapi.json").status_code == 404
+
+        protected_paths = [
+            "/metrics",
+            "/api/v1/assets",
+            "/api/v1/quotes?symbols=BTC",
+            "/api/v1/datasets",
+            "/api/v1/errors",
+        ]
+        for path in protected_paths:
+            r_missing = client.get(path)
+            assert r_missing.status_code == 401, f"{path} missing key -> {r_missing.status_code}"
+            assert strong not in r_missing.text
+
+            r_wrong = client.get(path, headers={"X-API-Key": wrong})
+            assert r_wrong.status_code == 401, f"{path} wrong key -> {r_wrong.status_code}"
+            assert strong not in r_wrong.text
+            assert wrong not in r_wrong.text
+
+            r_ok = client.get(path, headers={"X-API-Key": strong})
+            assert r_ok.status_code == 200, f"{path} valid key -> {r_ok.status_code}"
+            assert r_ok.headers.get("x-content-type-options") == "nosniff"
+            assert strong not in r_ok.text
+
+    # Neither configured key nor wrong key may appear in captured logs
+    log_blob = getattr(caplog, "text", "")
+    assert strong not in log_blob
+    assert wrong not in log_blob
+
+    # Rate limit returns 429 with Retry-After and nosniff
+    rl_cfg = Settings(app_env="production", database_path=":memory:", api_key=strong, rate_limit_per_min=2)
+    with TestClient(create_app(rl_cfg)) as rl_client:
+        hdr = {"X-API-Key": strong}
+        assert rl_client.get("/api/v1/assets", headers=hdr).status_code == 200
+        assert rl_client.get("/api/v1/assets", headers=hdr).status_code == 200
+        r429 = rl_client.get("/api/v1/assets", headers=hdr)
+        assert r429.status_code == 429
+        assert "retry-after" in r429.headers
+        assert r429.headers.get("x-content-type-options") == "nosniff"
+        assert r429.json()["code"] == "RATE_LIMITED"
