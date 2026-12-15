@@ -1,0 +1,168 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { z } from 'zod';
+
+export const DEFAULT_SIMULATOR_OWNER_ID = 100_000_001;
+
+export function isValidTimeZone(tz: string): boolean {
+  if (!tz || tz.length > 100) return false;
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const emptyToUndefined = (val: unknown): unknown => {
+  if (typeof val === 'string' && val.trim() === '') return undefined;
+  return val;
+};
+
+const boolFromEnv = z.preprocess((val) => {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'string') {
+    const lower = val.trim().toLowerCase();
+    if (lower === 'true' || lower === '1' || lower === 'yes') return true;
+    if (lower === 'false' || lower === '0' || lower === 'no') return false;
+  }
+  return val;
+}, z.boolean());
+
+const envSchema = z
+  .object({
+    NODE_ENV: z.preprocess(emptyToUndefined, z.string().default('development')),
+    BOT_TOKEN: z.preprocess(emptyToUndefined, z.string().trim().min(10).optional()),
+    OWNER_TELEGRAM_ID: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(),
+    ),
+    DATABASE_PATH: z.preprocess(emptyToUndefined, z.string().trim().min(1).default('./data/bot.db')),
+    PROVIDER: z.preprocess(emptyToUndefined, z.enum(['mock', 'live']).default('mock')),
+    DEMO_MODE: z.preprocess(emptyToUndefined, boolFromEnv.default(true)),
+    POLL_INTERVAL_SEC: z.preprocess(
+      emptyToUndefined,
+      z.coerce.number().int().min(5).max(86_400).default(60),
+    ),
+    DEFAULT_TZ: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .trim()
+        .default('UTC')
+        .refine(isValidTimeZone, { message: 'DEFAULT_TZ must be a valid IANA time zone' }),
+    ),
+    LOG_LEVEL: z.preprocess(
+      emptyToUndefined,
+      z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
+    ),
+    PORT: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).max(65_535).default(8080)),
+    WEBHOOK_URL: z.preprocess(
+      emptyToUndefined,
+      z
+        .string()
+        .trim()
+        .url()
+        .refine((u) => u.startsWith('https://') || u.startsWith('http://'), {
+          message: 'WEBHOOK_URL must use http or https',
+        })
+        .optional(),
+    ),
+    WEBHOOK_SECRET: z.preprocess(emptyToUndefined, z.string().trim().min(8).optional()),
+  })
+  .superRefine((data, ctx) => {
+    if (data.BOT_TOKEN && data.OWNER_TELEGRAM_ID === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['OWNER_TELEGRAM_ID'],
+        message: 'OWNER_TELEGRAM_ID is required when BOT_TOKEN is set',
+      });
+    }
+    if (data.WEBHOOK_URL && !data.WEBHOOK_SECRET) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['WEBHOOK_SECRET'],
+        message: 'WEBHOOK_SECRET (min 8 chars) is required when WEBHOOK_URL is set',
+      });
+    }
+  });
+
+export interface AppConfig {
+  nodeEnv: string;
+  botToken?: string;
+  ownerTelegramId: number;
+  ownerIdDefaulted: boolean;
+  databasePath: string;
+  provider: 'mock' | 'live';
+  demoMode: boolean;
+  pollIntervalSec: number;
+  defaultTz: string;
+  logLevel: 'fatal' | 'error' | 'warn' | 'info' | 'debug' | 'trace' | 'silent';
+  port: number;
+  webhookUrl?: string;
+  webhookSecret?: string;
+}
+
+export function loadDotEnv(filePath = path.resolve(process.cwd(), '.env')): void {
+  if (!fs.existsSync(filePath)) return;
+  const content = fs.readFileSync(filePath, 'utf8');
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith('#')) continue;
+    const eqIdx = line.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = line.slice(0, eqIdx).trim();
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) continue;
+    if (Object.prototype.hasOwnProperty.call(process.env, key)) continue;
+    let value = line.slice(eqIdx + 1).trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"') && value.length >= 2) ||
+      (value.startsWith("'") && value.endsWith("'") && value.length >= 2)
+    ) {
+      value = value.slice(1, -1);
+    }
+    process.env[key] = value;
+  }
+}
+
+export function parseConfig(
+  rawEnv: Record<string, string | undefined>,
+  options: { requireToken?: boolean } = {},
+): AppConfig {
+  const parsed = envSchema.safeParse(rawEnv);
+  if (!parsed.success) {
+    const details = parsed.error.issues
+      .map((i) => `  - ${i.path.join('.') || 'env'}: ${i.message}`)
+      .join('\n');
+    throw new Error(`Invalid environment configuration:\n${details}`);
+  }
+
+  const data = parsed.data;
+  if (options.requireToken && !data.BOT_TOKEN) {
+    throw new Error('Invalid environment configuration:\n  - BOT_TOKEN: required in production mode');
+  }
+
+  const ownerIdDefaulted = data.OWNER_TELEGRAM_ID === undefined;
+  return {
+    nodeEnv: data.NODE_ENV,
+    botToken: data.BOT_TOKEN,
+    ownerTelegramId: data.OWNER_TELEGRAM_ID ?? DEFAULT_SIMULATOR_OWNER_ID,
+    ownerIdDefaulted,
+    databasePath: data.DATABASE_PATH,
+    provider: data.PROVIDER,
+    demoMode: data.DEMO_MODE,
+    pollIntervalSec: data.POLL_INTERVAL_SEC,
+    defaultTz: data.DEFAULT_TZ,
+    logLevel: data.LOG_LEVEL,
+    port: data.PORT,
+    webhookUrl: data.WEBHOOK_URL,
+    webhookSecret: data.WEBHOOK_SECRET,
+  };
+}
+
+export function loadConfig(options: { requireToken?: boolean; skipDotEnv?: boolean } = {}): AppConfig {
+  if (!options.skipDotEnv && !process.env.VITEST && process.env.NODE_ENV !== 'test') {
+    loadDotEnv();
+  }
+  return parseConfig(process.env, { requireToken: options.requireToken });
+}
