@@ -2,32 +2,37 @@
 
 [![CI](https://github.com/ScriptSmith-star/telegram-data-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/ScriptSmith-star/telegram-data-assistant/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-104%20unit%20%2B%208%20smoke-brightgreen)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Tests-114%20unit%20%2B%208%20smoke-brightgreen)](#testing--verification)
 [![npm audit](https://img.shields.io/badge/npm%20audit-0%20vulnerabilities-brightgreen)](SECURITY.md)
 
 **Language:** English | [فارسی (README.fa.md)](README.fa.md)
 
-A three-project, offline-first automation & data-engineering portfolio centered around **Telegram Data Assistant** (**Node.js 20+, TypeScript strict ESM, grammY, SQLite WAL**), accompanied by two standalone **Python 3.11+** services (**MarketPulse API** with FastAPI and **LedgerClean ETL** with a SQLite star schema & SVG reporter). Every project installs and runs locally **with zero API keys**.
+**Telegram Data Assistant** (**Node.js 24+, TypeScript strict ESM, grammY, SQLite WAL**) — an offline-first private Telegram assistant for market/FX tracking, deduplicated alerts, scheduled digests, and CSV/TSV profiling.
+
+> **Repository scope note:** The root repository is **Telegram Data Assistant**. The `projects/marketpulse-api/` and `projects/ledgerclean-etl/` subdirectories are **companion Python 3.11+ modules** added alongside the bot during initial development (kept in-repo for now because they share the same 18-asset contract and cross-module integration pipeline; they can be split into separate repositories later if desired). They are not separately approved production services without their own deployment review.
 
 ![Portfolio Animated Preview](docs/demo/demo-preview.gif)
 
-> **Full HD Demo Video (1280×720, H.264, 33s):** [`docs/demo/telegram-data-assistant-demo.mp4`](docs/demo/telegram-data-assistant-demo.mp4) (reproducible via `make media` — rendered directly from live executed outputs of all three projects).
+> **Full HD Demo Video (1280×720, H.264, 33s):** [`docs/demo/telegram-data-assistant-demo.mp4`](docs/demo/telegram-data-assistant-demo.mp4) (reproducible via `make media` — rendered directly from live executed outputs).
 
-## Three Standalone Projects in This Repo
+## Components in This Repo
 
-| # | Project | Path | Stack | Automated Checks |
-| :-: | :--- | :--- | :--- | :--- |
-| **1** | **Telegram Data Assistant** | `/` (root) | Node 20+, TypeScript strict, grammY, SQLite WAL | `tsc`, ESLint, **58 Vitest**, **8/8 E2E smoke** |
-| **2** | **MarketPulse API** | [`projects/marketpulse-api/`](projects/marketpulse-api/README.md) | Python 3.11+, FastAPI, Pydantic v2, httpx, SQLite WAL | `ruff`, `mypy --strict`, **26 Pytest**, ASGI demo |
-| **3** | **LedgerClean ETL** | [`projects/ledgerclean-etl/`](projects/ledgerclean-etl/README.md) | Python 3.11+, Pydantic v2, SQLite star schema, inline SVG | `ruff`, `mypy --strict`, **20 Pytest**, CLI verify |
-| **+** | **Cross-Project & Security** | [`scripts/`](scripts/) | Python 3.11+ & Bash | ETL → API → Bot reconciliation + secret scanner |
+| # | Component | Role | Path | Stack | Automated Checks (Offline / Simulator) |
+| :-: | :--- | :--- | :--- | :--- | :--- |
+| **1** | **Telegram Data Assistant** | Core project | `/` (root) | Node 24+, TypeScript strict, grammY, SQLite WAL | `tsc`, ESLint, **63 Vitest**, **8/8 E2E smoke** |
+| **2** | **MarketPulse API** | Companion module | [`projects/marketpulse-api/`](projects/marketpulse-api/README.md) | Python 3.11+, FastAPI, Pydantic v2, httpx, SQLite WAL | `ruff`, `mypy --strict`, **28 Pytest**, ASGI demo |
+| **3** | **LedgerClean ETL** | Companion module | [`projects/ledgerclean-etl/`](projects/ledgerclean-etl/README.md) | Python 3.11+, Pydantic v2, SQLite star schema, inline SVG | `ruff`, `mypy --strict`, **23 Pytest**, CLI verify |
+| **+** | **Integration & Security** | Verification | [`scripts/`](scripts/) | Python 3.11+ & Bash | Strict JSON ETL → API → Bot reconciliation + secret scanner |
 
-> **Demo transparency:** When `PROVIDER=mock`, all market quotes, reports, digests, and alerts are clearly labeled `(demo data)`. Switching to `PROVIDER=live` pulls live crypto prices from CoinGecko and fiat rates from open.er-api.com with zero API keys required.
+> **Demo & testing transparency:**
+> - In development (`NODE_ENV` unset or `development`), every component runs locally with zero API keys; `PROVIDER=mock` labels all quotes/reports `(demo data)`.
+> - In `production`, all three components **fail closed** (no implicit demo simulator, mandatory `BOT_TOKEN` & `OWNER_TELEGRAM_ID`, mandatory `https://` + ≥32-byte `WEBHOOK_SECRET`, mandatory `API_KEY`, mandatory `LEDGERCLEAN_PII_SALT`).
+> - **CI tests run against `MockTelegramTransport`, not the live Telegram Bot API.** Complete the real-Telegram staging checklist in [`docs/STAGING_AND_WEBHOOK.fa.md`](docs/STAGING_AND_WEBHOOK.fa.md) before going live.
 
-## Portfolio Documentation (Persian & English)
+## Documentation (Persian & English)
 
 - **English:** [`README.md`](README.md) · [`SECURITY.md`](SECURITY.md) · [`CONTRIBUTING.md`](CONTRIBUTING.md) · [`CHANGELOG.md`](CHANGELOG.md)
-- **Persian (فارسی):** [`README.fa.md`](README.fa.md) · [نمای کلی پورتفولیو](docs/PORTFOLIO_OVERVIEW.fa.md) · [سناریوی دموی زنده](docs/DEMO_SCRIPT.fa.md) · [محدوده و تخمین زمان](docs/SCOPE_AND_ESTIMATES.fa.md) · [پیشنهاد فنی اختصاصی](docs/TECHNICAL_PROPOSAL.fa.md) · [چک‌لیست امنیت و کنترل کیفیت](docs/QUALITY_AND_SECURITY_CHECKLIST.fa.md)
+- **Persian (فارسی):** [`README.fa.md`](README.fa.md) · [راهنمای Staging، Webhook و بکاپ SQLite](docs/STAGING_AND_WEBHOOK.fa.md) · [نمای کلی پورتفولیو](docs/PORTFOLIO_OVERVIEW.fa.md) · [سناریوی دموی زنده](docs/DEMO_SCRIPT.fa.md) · [محدوده و تخمین زمان](docs/SCOPE_AND_ESTIMATES.fa.md) · [پیشنهاد فنی اختصاصی](docs/TECHNICAL_PROPOSAL.fa.md) · [چک‌لیست امنیت و کنترل کیفیت](docs/QUALITY_AND_SECURITY_CHECKLIST.fa.md)
 
 ---
 
@@ -42,7 +47,7 @@ A three-project, offline-first automation & data-engineering portfolio centered 
 | **Reports & Daily Digests** | `/report [today|7d]` with min/max range, Unicode sparklines (`▁▂▄▆█`), top mover, and `[Export CSV]`; timezone-aware `/digest` (DST-safe via `Intl`, once per local day, 6h catch-up window, non-counting `/digest now` preview) |
 | **CSV / TSV Import** | File upload (≤ 1 MB) or pasted CSV under `/import`; auto-detects delimiter (`,`, `;`, `\t`, `\|`), UTF-8 BOM, header row, US/EU decimals, ISO/DMY/MDY dates; reports missing values, duplicates, numeric stats, >3σ outliers; inline `[Download summary CSV]`, `[Show top values]`, `[Save to history]` |
 | **Operations & Observability** | `/logs`, `/errors`, `/error <id>`, `/stats`, `/status`, `/broadcast` (with confirmation), `/simulate` (demo-only), `/health` HTTP endpoint (503 on DB error), daily retention job, pino JSON/pretty logs, graceful `SIGINT`/`SIGTERM` shutdown |
-| **UX & Offline Testing** | HTML parse mode with strict escaping, 4096-char tag-balanced splitting, adaptive decimals, color+symbol accessibility (no color-only meaning), role-scoped `setMyCommands` menus, interactive CLI simulator, 58 vitest tests, end-to-end smoke script |
+| **UX & Offline Testing** | HTML parse mode with strict escaping, 4096-char tag-balanced splitting, adaptive decimals, color+symbol accessibility (no color-only meaning), role-scoped `setMyCommands` menus, interactive CLI simulator, 63 vitest tests, end-to-end smoke script |
 
 ---
 
@@ -439,7 +444,8 @@ npm run simulate -- --db /tmp/client-demo.db
 ## Honest Limitations
 
 1. **At-least-once delivery window:** Network delivery to Telegram cannot share a transaction with SQLite. The worker marks `status = 'sent'` and stores `telegram_message_id` synchronously on the same tick immediately after `sendMessage` returns, keeping the duplicate window to a narrow crash-right-after-API-success interval.
-2. **Single-instance deployment:** Designed for one Node.js process backed by a persistent SQLite volume (in-memory token bucket, quote cache, and temporary import sessions are not shared across replicas).
-3. **Free upstream API limits:** CoinGecko's public endpoint and `open.er-api.com` have rate limits and occasional outages. The 30s cache, request coalescing, retries, circuit breaker, and stale snapshot fallback cushion these, but heavy polling should keep `POLL_INTERVAL_SEC >= 60`.
-4. **Ephemeral CSV import sessions:** Raw uploaded CSV files are never written to disk or SQLite. Parsed summaries stay in a bounded in-memory cache (100 entries, 2h TTL) for interactive button actions until the user taps **Save to history** (which persists only the JSON summary).
-5. **Local `better-sqlite3` build:** On environments without a matching prebuilt binary, `npm install` compiles SQLite via `node-gyp` (requires Python 3 + C++ toolchain, included in the `Dockerfile` builder stage).
+2. **Single-instance deployment:** Designed for one Node.js process backed by a persistent SQLite volume (in-memory token bucket, quote cache, and temporary import sessions are not shared across replicas; long polling also requires a single active consumer). An atomic `<DATABASE_PATH>.lock` PID file blocks accidental duplicate instances on the same DB. Use `npm run backup -- backup <src.db> <dst.db>` (SQLite Online Backup API + `PRAGMA integrity_check`) for WAL-safe backups; see [`docs/STAGING_AND_WEBHOOK.fa.md`](docs/STAGING_AND_WEBHOOK.fa.md) for restore steps.
+3. **Simulator vs. live Telegram CI:** Automated CI tests exercise `MockTelegramTransport` rather than the live Telegram Bot API. Run the staging checklist in [`docs/STAGING_AND_WEBHOOK.fa.md`](docs/STAGING_AND_WEBHOOK.fa.md) with a dedicated test bot and synthetic data before production rollout.
+4. **Free upstream API limits:** CoinGecko's public endpoint and `open.er-api.com` have rate limits and occasional outages. The 30s cache, request coalescing, retries, circuit breaker, and stale snapshot fallback cushion these, but heavy polling should keep `POLL_INTERVAL_SEC >= 60`.
+5. **Ephemeral CSV import sessions:** Raw uploaded CSV files are never written to disk or SQLite. Parsed summaries stay in a bounded in-memory cache (100 entries, 2h TTL) for interactive button actions until the user taps **Save to history** (which persists only the JSON summary).
+6. **Local `better-sqlite3` build:** On environments without a matching prebuilt binary, `npm install` compiles SQLite via `node-gyp` (requires Python 3 + C++ toolchain, included in the `Dockerfile` builder stage).

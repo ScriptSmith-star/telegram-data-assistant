@@ -102,7 +102,8 @@ def main() -> int:
                 line_no = content.count("\n", 0, m.start()) + 1
                 issues.append(f"[SECRET:{label}] {rel}:{line_no}")
 
-    # Check TODO/FIXME/XXX/HACK in core source dirs
+    # Guard against hardcoded legacy ETL salt outside validator/tests/docs
+    legacy_salt = "local-dev-salt-override-in-prod"
     for code_root in CORE_CODE_ROOTS:
         if not code_root.exists():
             continue
@@ -111,10 +112,18 @@ def main() -> int:
                 continue
             if path.suffix not in (".ts", ".py"):
                 continue
+            rel_code = str(path.relative_to(ROOT))
             text = path.read_text(encoding="utf-8", errors="ignore")
+            if legacy_salt in text and rel_code != "projects/ledgerclean-etl/ledgerclean/transform.py":
+                issues.append(f"[HARDCODED_SALT] {rel_code} references legacy dev salt")
             for idx, line in enumerate(text.splitlines(), start=1):
                 if TODO_RE.search(line):
-                    issues.append(f"[TODO/STUB] {path.relative_to(ROOT)}:{idx}: {line.strip()[:80]}")
+                    issues.append(f"[TODO/STUB] {rel_code}:{idx}: {line.strip()[:80]}")
+
+    # Guard against deprecated Node 20 base images in Dockerfiles
+    root_df = ROOT / "Dockerfile"
+    if root_df.exists() and re.search(r"FROM\s+node:20\b", root_df.read_text(encoding="utf-8")):
+        issues.append("[DOCKER] Dockerfile still uses deprecated node:20 base image")
 
     # Check Dockerfiles run as non-root USER
     dockerfiles = [

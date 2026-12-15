@@ -37,7 +37,7 @@ echo "=== [2/5] Project 2: MarketPulse API (Python / FastAPI) ==="
 (
   cd "$ROOT/projects/marketpulse-api"
   "$RUFF" check .
-  "$MYPY" marketpulse
+  "$MYPY" marketpulse tests
   PYTHONPATH=. "$PYTEST" -q
   "$PYTHON" scripts/demo.py > /dev/null
 )
@@ -47,7 +47,7 @@ echo "=== [3/5] Project 3: LedgerClean ETL (Python / CLI / SQLite) ==="
 (
   cd "$ROOT/projects/ledgerclean-etl"
   "$RUFF" check .
-  "$MYPY" ledgerclean
+  "$MYPY" ledgerclean tests
   PYTHONPATH=. "$PYTEST" -q
 )
 
