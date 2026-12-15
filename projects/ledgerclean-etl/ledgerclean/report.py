@@ -228,15 +228,28 @@ def generate_reports(wh: Warehouse, out_dir: Path) -> dict[str, Any]:
         else:
             w.writerow(["order_id", "date_key", "amount_usd"])
 
-    # 3. quarantine_rows.csv (CWE-1236 protected)
+    # 3. quarantine_rows.csv (CWE-1236 protected, PII-sanitized)
     q_rows = wh.conn.execute(
-        "SELECT id, run_id, source_file, row_number, reason_code, reason_detail, raw_json FROM quarantine_rows ORDER BY id ASC"
+        "SELECT id, run_id, source_file, row_number, reason_code, reason_detail, raw_json, expires_at_ms FROM quarantine_rows ORDER BY id ASC"
     ).fetchall()
     with (out_dir / "quarantine_rows.csv").open("w", encoding="utf-8", newline="") as fh:
         w = csv.writer(fh, lineterminator="\n")
-        w.writerow(["id", "run_id", "source_file", "row_number", "reason_code", "reason_detail", "raw_json"])
+        w.writerow(["id", "run_id", "source_file", "row_number", "reason_code", "reason_detail", "sanitized_json", "expires_at_utc"])
         for r in q_rows:
-            w.writerow([neutralize_csv_cell(r[k]) for k in r.keys()])  # noqa: SIM118
+            exp_ms = r["expires_at_ms"]
+            exp_iso = datetime.fromtimestamp(exp_ms / 1000, tz=UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if exp_ms else ""
+            w.writerow(
+                [
+                    neutralize_csv_cell(r["id"]),
+                    neutralize_csv_cell(r["run_id"]),
+                    neutralize_csv_cell(r["source_file"]),
+                    neutralize_csv_cell(r["row_number"]),
+                    neutralize_csv_cell(r["reason_code"]),
+                    neutralize_csv_cell(r["reason_detail"]),
+                    neutralize_csv_cell(r["raw_json"]),
+                    exp_iso,
+                ]
+            )
 
     # 4. report.md
     md_lines = [
@@ -250,7 +263,7 @@ def generate_reports(wh: Warehouse, out_dir: Path) -> dict[str, Any]:
         f"- **Refunded:** ${refunded:,.2f}",
         f"- **Net Revenue:** ${net:,.2f}",
         f"- **Paid Orders:** {paid} (AOV: ${aov:,.2f})",
-        f"- **Unique Customers (Hashed PII):** {kpis_row['unique_customers']}",
+        f"- **Unique Customers (Pseudonymized):** {kpis_row['unique_customers']}",
         f"- **Currencies Normalized:** {kpis_row['currencies_count']}",
         f"- **Data Quality Score:** {dq_score:.2f}% ({rows_q} quarantined / {rows_read} read, {run_totals['rows_duplicate']} duplicates skipped)",
         "",
@@ -312,7 +325,7 @@ def generate_reports(wh: Warehouse, out_dir: Path) -> dict[str, Any]:
 <body>
 <div class="wrap">
   <h1>LedgerClean ETL — Multi-Currency Warehouse Report</h1>
-  <p class="sub">Generated {html.escape(generated_at)} &middot; <span class="badge">DQ Score {dq_score:.1f}%</span> &middot; PII emails masked &amp; salted SHA-256 hashed</p>
+  <p class="sub">Generated {html.escape(generated_at)} &middot; <span class="badge">DQ Score {dq_score:.1f}%</span> &middot; PII emails masked &amp; pseudonymized (salted SHA-256)</p>
   <div class="kpis">
     <div class="card"><div class="lbl">Gross Revenue</div><div class="val">${gross:,.2f}</div></div>
     <div class="card"><div class="lbl">Net Revenue</div><div class="val">${net:,.2f}</div></div>

@@ -3,6 +3,7 @@ FROM python:3.11-slim AS runner
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    LEDGERCLEAN_ENV=production \
     LEDGERCLEAN_DB=/app/data/warehouse.db
 
 WORKDIR /app

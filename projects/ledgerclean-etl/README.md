@@ -9,8 +9,13 @@ Works **100% offline with zero configuration** using bundled deterministic FX ra
 - **Multi-Format Extraction:** CSV, TSV, JSON, and JSONL with UTF-8 BOM stripping, automatic delimiter sniffing (`, ; \t |`), and schema-alias mapping (`orderId` → `order_id`, `cust_email` → `customer_email`, `total_amount` → `amount`, etc.).
 - **Normalization & Validation:** EU (`2.400,00`) and US (`$1,098.00`) numeric parsing, ISO/DMY/MDY date resolution, multi-currency FX conversion to USD (offline table, live `open.er-api.com`, or companion `MarketPulse API` via `--fx-url`).
 - **Idempotency & Deduplication:** SHA-256 `file_watermarks` skip unchanged files on re-runs, while primary-key `order_id` deduplicates both in-file and cross-file duplicates.
-- **Dead-Letter Quarantine:** Corrupt rows never crash the batch — they are written to `quarantine_rows` with `reason_code`, `reason_detail`, and `raw_json`, and exported to `quarantine_rows.csv`.
-- **Privacy & Security:** Customer emails are masked (`s***r@n***.example`) and replaced with salted SHA-256 `customer_hash` in `dim_customers` / `fact_orders`. All exported CSV cells are neutralized against **CWE-1236 formula injection**.
+- **Sanitized Dead-Letter Quarantine:** Corrupt rows never crash the batch — they are written to `quarantine_rows` with `reason_code`, scrubbed `reason_detail`, an **allowlisted, PII-redacted JSON payload** (no raw emails, phones, cards, names, addresses, or verbatim malformed JSONL lines), and an `expires_at_ms` retention timestamp (default **30 days**, purged via `ledgerclean purge-quarantine`).
+- **Privacy & Security (Pseudonymization, Not Full Anonymization):** Customer emails are masked (`s***r@n***.example`) and paired with a salted SHA-256 `customer_hash` in `dim_customers` / `fact_orders`. Because salted SHA-256 is deterministic, this provides **pseudonymization** rather than irreversible anonymization. All exported CSV cells are neutralized against **CWE-1236 formula injection**.
+- **Strict Salt Management:** No hardcoded salt exists in source code. In `staging` / `production` (`LEDGERCLEAN_ENV`), `LEDGERCLEAN_PII_SALT` is **required**, must be **≥ 32 characters**, and rejects placeholder/low-entropy values. Generate one with:
+  ```bash
+  python3 -c "import secrets; print(secrets.token_hex(32))"
+  ```
+  *Rotation note:* Rotating `LEDGERCLEAN_PII_SALT` changes newly generated `customer_hash` values. To preserve customer linkage across a rotation, perform a controlled backfill from the source files (or record the salt version per run) before retiring the old salt.
 - **Star Schema:** `dim_customers`, `dim_dates`, `dim_products`, `fact_orders`, plus audit tables `etl_runs`, `file_watermarks`, and `quarantine_rows`.
 - **Zero-Dependency Reporting:** Generates `report.html` (embedded responsive inline SVG charts — no external CDN), `report.md`, `clean_orders.csv`, `quarantine_rows.csv`, and `summary.json`.
 

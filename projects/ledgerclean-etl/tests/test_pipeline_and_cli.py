@@ -176,3 +176,113 @@ def test_cross_project_clean_csv_has_zero_raw_emails_and_valid_headers(tmp_path:
     assert data["pipeline_totals"]["rows_loaded"] == 24
     assert data["pipeline_totals"]["rows_duplicate"] == 2
     assert data["pipeline_totals"]["rows_quarantined"] == 5
+
+
+def test_production_salt_validation_rejects_missing_default_and_weak(tmp_path: Path) -> None:
+    db_path = str(tmp_path / "prod.db")
+    strong_salt = "c4ca4238a0b923820dcc509a6f75849b8f14e45fceea167a5a36dedd4bea2543"
+
+    # Missing salt fails closed in production
+    assert main(["ingest", "--input", str(SAMPLES_DIR), "--db", db_path, "--env", "production"]) == 2
+    # Legacy hardcoded default rejected everywhere (even dev)
+    assert main([
+        "ingest", "--input", str(SAMPLES_DIR), "--db", db_path,
+        "--env", "development", "--pii-salt", "local-dev-salt-override-in-prod",
+    ]) == 2
+    # Placeholder rejected in production
+    assert main([
+        "ingest", "--input", str(SAMPLES_DIR), "--db", db_path,
+        "--env", "production", "--pii-salt", "change-me-in-production-32-chars-extra",
+    ]) == 2
+    # Short salt rejected in production
+    assert main([
+        "ingest", "--input", str(SAMPLES_DIR), "--db", db_path,
+        "--env", "production", "--pii-salt", "too-short",
+    ]) == 2
+    # Low-entropy salt rejected in production
+    assert main([
+        "ingest", "--input", str(SAMPLES_DIR), "--db", db_path,
+        "--env", "production", "--pii-salt", "x" * 40,
+    ]) == 2
+    # Strong random salt succeeds in production
+    assert main([
+        "ingest", "--input", str(SAMPLES_DIR), "--db", db_path,
+        "--env", "production", "--pii-salt", strong_salt,
+    ]) == 0
+
+
+def test_no_raw_pii_leaks_into_quarantine_db_reports_or_logs(
+    tmp_path: Path, capsys: object
+) -> None:
+    in_dir = tmp_path / "in"
+    in_dir.mkdir()
+    secrets_to_block = [
+        "alice.secret@private.example",
+        "bob.malformed@@broken",
+        "Alice Private",
+        "+31-6-9876-5432",
+        "4532-1234-5678-9012",
+        "123 Secret Street",
+        "carol.note@hidden.example",
+        "10.42.99.7",
+        "dave.broken@jsonl.example",
+    ]
+    # CSV with valid PII + extra PII columns + invalid date/email/amount -> quarantined
+    (in_dir / "pii_bad.csv").write_text(
+        "\n".join([
+            "order_id,order_date,customer_email,customer_name,phone,address,card_number,sku,product,category,region,channel,qty,amount,currency,status,note",
+            "BAD-1,2026-99-99,alice.secret@private.example,Alice Private,+31-6-9876-5432,123 Secret Street,4532-1234-5678-9012,HW-1,Hub,Hardware,EMEA,web,1,50,USD,paid,Reach carol.note@hidden.example from 10.42.99.7",
+            "BAD-2,2026-10-05,bob.malformed@@broken,Bob Name,+31-6-9876-5432,Addr,4532-1234-5678-9012,HW-1,Hub,Hardware,EMEA,web,1,50,USD,paid,ok",
+            "OK-1,2026-10-06,alice.secret@private.example,Alice Private,+31-6-9876-5432,123 Secret Street,,HW-1,Hub,Hardware,EMEA,web,1,99,USD,paid,Call +31-6-9876-5432 or carol.note@hidden.example",
+        ]) + "\n",
+        encoding="utf-8",
+    )
+    # Malformed JSONL line carrying raw email
+    (in_dir / "broken.jsonl").write_text(
+        '{"orderId":"J1","email":"dave.broken@jsonl.example",broken\n',
+        encoding="utf-8",
+    )
+
+    db_path = tmp_path / "pii.db"
+    out_dir = tmp_path / "out"
+    salt = "a" * 8 + "1234567890abcdef1234567890abcdef"
+    assert main(["ingest", "--input", str(in_dir), "--db", str(db_path), "--pii-salt", salt]) == 0
+    assert main(["quarantine", "--db", str(db_path), "--json"]) == 0
+    assert main(["report", "--db", str(db_path), "--out", str(out_dir)]) == 0
+    assert main(["verify", "--db", str(db_path), "--json"]) == 0
+
+    captured = capsys.readouterr()  # type: ignore[attr-defined]
+    log_text = captured.out + "\n" + captured.err
+
+    # Inspect all SQLite tables as concatenated text
+    conn = sqlite3.connect(db_path)
+    db_dump = []
+    for tbl in ("quarantine_rows", "fact_orders", "dim_customers", "etl_runs"):
+        for row in conn.execute(f"SELECT * FROM {tbl}").fetchall():  # noqa: S608
+            db_dump.append(" ".join("" if v is None else str(v) for v in row))
+    q_count = conn.execute("SELECT COUNT(*) FROM quarantine_rows").fetchone()[0]
+    exp_count = conn.execute("SELECT COUNT(*) FROM quarantine_rows WHERE expires_at_ms IS NOT NULL").fetchone()[0]
+    conn.close()
+    assert q_count == 3
+    assert exp_count == 3
+
+    # Inspect all generated report files
+    report_blob = "\n".join(p.read_text(encoding="utf-8") for p in out_dir.iterdir() if p.is_file())
+    combined = "\n".join(db_dump) + "\n" + report_blob + "\n" + log_text
+
+    for sensitive in secrets_to_block:
+        assert sensitive not in combined, f"Raw PII leaked: {sensitive!r}"
+
+
+def test_quarantine_ttl_and_purge(tmp_path: Path) -> None:
+    db_path = tmp_path / "ttl.db"
+    wh = Warehouse(str(db_path))
+    wh.ingest_path(SAMPLES_DIR, pii_salt="dev-test-check", quarantine_ttl_days=7)
+    assert len(wh.list_quarantine()) == 5
+    # Nothing expired yet
+    assert wh.purge_quarantine() == 0
+    # Advance virtual time by 8 days -> all 5 expire and get purged
+    future_ms = 10_000_000_000_000
+    assert wh.purge_quarantine(now_ms=future_ms) == 5
+    assert len(wh.list_quarantine()) == 0
+    wh.close()

@@ -11,9 +11,15 @@ from typing import Any
 from ledgerclean.extract import discover_files, extract_file
 from ledgerclean.fx import load_fx_rates
 from ledgerclean.models import CleanOrder, QuarantineRecord
-from ledgerclean.transform import transform_rows
+from ledgerclean.transform import (
+    DEFAULT_QUARANTINE_TTL_DAYS,
+    contains_raw_pii,
+    transform_rows,
+    validate_pii_salt,
+)
 
 DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
+DAY_MS = 86_400_000
 
 
 @dataclass
@@ -88,9 +94,11 @@ class Warehouse:
         orders: list[CleanOrder],
         quarantined: list[QuarantineRecord],
         now_ms: int,
+        quarantine_ttl_days: int = DEFAULT_QUARANTINE_TTL_DAYS,
     ) -> tuple[int, int]:
         loaded = 0
         dups = 0
+        expires_at_ms = now_ms + max(1, quarantine_ttl_days) * DAY_MS
         with self.conn:
             for o in orders:
                 self.conn.execute(
@@ -138,10 +146,19 @@ class Warehouse:
                 self.conn.execute(
                     """
                     INSERT INTO quarantine_rows (
-                        run_id, source_file, row_number, reason_code, reason_detail, raw_json, created_at_ms
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        run_id, source_file, row_number, reason_code, reason_detail, raw_json, created_at_ms, expires_at_ms
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (run_id, q.source_file, q.row_number, q.reason_code, q.reason_detail, json.dumps(q.raw), now_ms),
+                    (
+                        run_id,
+                        q.source_file,
+                        q.row_number,
+                        q.reason_code,
+                        q.reason_detail,
+                        json.dumps(q.raw),
+                        now_ms,
+                        expires_at_ms,
+                    ),
                 )
 
             self.conn.execute(
@@ -158,11 +175,14 @@ class Warehouse:
         input_path: Path,
         *,
         pii_salt: str,
+        env: str = "development",
         fx_mode: str = "offline",
         fx_url: str | None = None,
         force: bool = False,
+        quarantine_ttl_days: int = DEFAULT_QUARANTINE_TTL_DAYS,
         fx_rates_override: dict[str, float] | None = None,
     ) -> RunSummary:
+        validate_pii_salt(pii_salt, env=env)
         self.migrate()
         now_ms = int(time.time() * 1000)
         run_id = f"run_{secrets.token_hex(6)}"
@@ -207,6 +227,7 @@ class Warehouse:
                     orders=clean,
                     quarantined=quarantined,
                     now_ms=int(time.time() * 1000),
+                    quarantine_ttl_days=quarantine_ttl_days,
                 )
                 rows_loaded += loaded
                 rows_duplicate += dups
@@ -258,6 +279,19 @@ class Warehouse:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def purge_quarantine(self, *, older_than_days: int | None = None, now_ms: int | None = None) -> int:
+        ref_ms = now_ms if now_ms is not None else int(time.time() * 1000)
+        with self.conn:
+            if older_than_days is not None:
+                cutoff = ref_ms - max(0, older_than_days) * DAY_MS
+                cur = self.conn.execute("DELETE FROM quarantine_rows WHERE created_at_ms <= ?", (cutoff,))
+            else:
+                cur = self.conn.execute(
+                    "DELETE FROM quarantine_rows WHERE expires_at_ms IS NOT NULL AND expires_at_ms <= ?",
+                    (ref_ms,),
+                )
+        return max(0, cur.rowcount)
+
     def verify_integrity(self) -> dict[str, Any]:
         fk_issues = self.conn.execute("PRAGMA foreign_key_check").fetchall()
         dup_orders = int(
@@ -265,11 +299,19 @@ class Warehouse:
                 "SELECT COUNT(*) FROM (SELECT order_id FROM fact_orders GROUP BY order_id HAVING COUNT(*) > 1)"
             ).fetchone()[0]
         )
-        raw_emails_in_fact = int(
-            self.conn.execute(
-                "SELECT COUNT(*) FROM fact_orders WHERE note LIKE '%@%' OR customer_hash LIKE '%@%'"
-            ).fetchone()[0]
-        )
+        unmasked_fact = 0
+        for row in self.conn.execute("SELECT order_id, customer_hash, note FROM fact_orders").fetchall():
+            if any(contains_raw_pii(str(row[k] or "")) for k in ("order_id", "customer_hash", "note")):
+                unmasked_fact += 1
+        for row in self.conn.execute("SELECT email_masked, customer_hash FROM dim_customers").fetchall():
+            if contains_raw_pii(str(row["email_masked"] or "")) or contains_raw_pii(str(row["customer_hash"] or "")):
+                unmasked_fact += 1
+
+        unmasked_quarantine = 0
+        for row in self.conn.execute("SELECT reason_detail, raw_json FROM quarantine_rows").fetchall():
+            if contains_raw_pii(str(row["reason_detail"] or "")) or contains_raw_pii(str(row["raw_json"] or "")):
+                unmasked_quarantine += 1
+
         totals = self.conn.execute(
             """
             SELECT
@@ -282,11 +324,12 @@ class Warehouse:
                 (SELECT COUNT(*) FROM file_watermarks) AS file_watermarks
             """
         ).fetchone()
-        ok = len(fk_issues) == 0 and dup_orders == 0 and raw_emails_in_fact == 0
+        ok = len(fk_issues) == 0 and dup_orders == 0 and unmasked_fact == 0 and unmasked_quarantine == 0
         return {
             "ok": ok,
             "foreign_key_violations": len(fk_issues),
             "duplicate_order_ids": dup_orders,
-            "unmasked_emails_in_fact": raw_emails_in_fact,
+            "unmasked_pii_in_fact": unmasked_fact,
+            "unmasked_pii_in_quarantine": unmasked_quarantine,
             "counts": dict(totals),
         }

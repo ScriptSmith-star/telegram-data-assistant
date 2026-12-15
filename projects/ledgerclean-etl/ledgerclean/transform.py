@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+import secrets
 from datetime import datetime
 from typing import Any
 
@@ -10,11 +11,179 @@ from pydantic import ValidationError
 
 from ledgerclean.models import COLUMN_ALIASES, CleanOrder, QuarantineRecord
 
+MIN_PROD_SALT_CHARS = 32
+DEFAULT_QUARANTINE_TTL_DAYS = 30
+
+_DISALLOWED_SALT_FRAGMENTS = (
+    "local-dev-salt-override-in-prod",
+    "change-me",
+    "change_me",
+    "changeme",
+    "replace-with",
+    "replace_with",
+    "placeholder",
+    "example",
+    "sample",
+    "default-salt",
+    "test-salt",
+    "dev-salt",
+    "password",
+    "your-salt",
+)
+
+# Explicit non-PII allowlist for diagnostic fields retained in quarantine_rows
+_SAFE_QUARANTINE_FIELDS = frozenset(
+    {
+        "order_id",
+        "order_date",
+        "sku",
+        "product_name",
+        "category",
+        "region",
+        "channel",
+        "quantity",
+        "amount",
+        "currency",
+        "status",
+    }
+)
+
 _ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$")
 _SLASH_DATE_RE = re.compile(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_EMAIL_INLINE_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_CARD_INLINE_RE = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
+_PHONE_INLINE_RE = re.compile(r"(?<!\d)(?:\+?\d[\d\s().-]{7,18}\d)(?!\d)")
+_IPV4_INLINE_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
 _PURE_NUM_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
 _VALID_STATUSES = {"paid", "pending", "refunded", "cancelled"}
+
+
+def validate_pii_salt(salt: str, *, env: str) -> None:
+    """Validate PII pseudonymization salt. Fails closed in staging/production."""
+    env_lower = env.strip().lower()
+    is_strict = env_lower in ("production", "staging")
+    cleaned = salt.strip()
+    if not cleaned:
+        raise ValueError("LEDGERCLEAN_PII_SALT must not be empty.")
+    lower = cleaned.lower()
+    if "local-dev-salt-override-in-prod" in lower:
+        raise ValueError(
+            "Hardcoded legacy dev salt is rejected. Provide a random salt via LEDGERCLEAN_PII_SALT."
+        )
+    if is_strict:
+        if len(cleaned) < MIN_PROD_SALT_CHARS:
+            raise ValueError(
+                f"LEDGERCLEAN_PII_SALT must be at least {MIN_PROD_SALT_CHARS} characters in {env_lower} "
+                '(generate with: python3 -c "import secrets; print(secrets.token_hex(32))").'
+            )
+        if any(frag in lower for frag in _DISALLOWED_SALT_FRAGMENTS):
+            raise ValueError(
+                f"LEDGERCLEAN_PII_SALT must not contain a default or placeholder value in {env_lower}."
+            )
+        if len(set(cleaned)) < 8:
+            raise ValueError(
+                f"LEDGERCLEAN_PII_SALT has insufficient randomness (need >= 8 distinct characters) in {env_lower}."
+            )
+
+
+def resolve_pii_salt(salt: str | None, *, env: str) -> tuple[str, bool]:
+    """Return (salt, is_ephemeral). Never falls back to a hardcoded literal salt."""
+    env_lower = env.strip().lower()
+    is_strict = env_lower in ("production", "staging")
+    if salt is None or not salt.strip():
+        if is_strict:
+            raise ValueError(
+                f"LEDGERCLEAN_PII_SALT is required in {env_lower}. "
+                'Generate one with: python3 -c "import secrets; print(secrets.token_hex(32))".'
+            )
+        # Development/test ephemeral salt: no hardcoded secret exists in source code.
+        return secrets.token_hex(32), True
+    cleaned = salt.strip()
+    validate_pii_salt(cleaned, env=env_lower)
+    return cleaned, False
+
+
+def _replace_phone_if_likely(match: re.Match[str]) -> str:
+    token = match.group(0)
+    # Do not redact ISO dates like 2026-10-03 or plain numeric amounts/order IDs
+    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", token.strip()):
+        return token
+    digits = re.sub(r"\D", "", token)
+    if 9 <= len(digits) <= 15 and any(ch in token for ch in ("+", " ", "-", "(", ")")):
+        return "[REDACTED_PHONE]"
+    return token
+
+
+def scrub_pii_text(text: str) -> str:
+    """Remove inline email addresses, card numbers, phone numbers, and IPv4 addresses."""
+    out = _EMAIL_INLINE_RE.sub("[REDACTED_EMAIL]", text)
+    out = _CARD_INLINE_RE.sub("[REDACTED_CARD]", out)
+    out = _PHONE_INLINE_RE.sub(_replace_phone_if_likely, out)
+    out = _IPV4_INLINE_RE.sub("[REDACTED_IP]", out)
+    return out
+
+
+def contains_raw_pii(text: str) -> bool:
+    """Detect likely unmasked email addresses (ignoring masked '***' forms), cards, or phones."""
+    if not text:
+        return False
+    for m in _EMAIL_INLINE_RE.finditer(text):
+        token = m.group(0)
+        local, domain = token.split("@", 1)
+        if "***" in local or "***" in domain or local == "*":
+            continue
+        return True
+    if _CARD_INLINE_RE.search(text):
+        return True
+    for m in _PHONE_INLINE_RE.finditer(text):
+        if _replace_phone_if_likely(m) == "[REDACTED_PHONE]":
+            return True
+    return False
+
+
+def sanitize_quarantine_payload(raw: dict[str, Any], *, pii_salt: str) -> dict[str, Any]:
+    """Strip PII and unexpected columns before persisting a quarantined row.
+
+    Only allowlisted non-PII diagnostic fields, a scrubbed/truncated note,
+    and masked/pseudonymized email (when valid) are retained. Raw PII and
+    raw malformed JSONL lines are never persisted.
+    """
+    if "__parse_error__" in raw:
+        raw_line = str(raw.get("__raw__", ""))
+        return {
+            "parse_error": scrub_pii_text(str(raw["__parse_error__"]))[:200],
+            "raw_length": len(raw_line),
+            "raw_sha256_12": hashlib.sha256(raw_line.encode("utf-8", errors="replace")).hexdigest()[:12],
+        }
+
+    canon = canonicalize_row(raw)
+    sanitized: dict[str, Any] = {}
+    redacted_fields: list[str] = []
+
+    for key, val in canon.items():
+        if key in _SAFE_QUARANTINE_FIELDS:
+            sanitized[key] = scrub_pii_text(str(val).strip())[:120]
+        elif key == "note":
+            sanitized["note"] = scrub_pii_text(str(val).strip())[:160]
+        elif key == "customer_email":
+            email_str = str(val).strip()
+            if not email_str:
+                sanitized["customer_email"] = ""
+            elif _EMAIL_RE.match(email_str):
+                masked, chash = mask_and_hash_email(email_str, pii_salt)
+                sanitized["email_masked"] = masked
+                sanitized["customer_hash"] = chash
+            else:
+                sanitized["customer_email"] = "[REDACTED_INVALID_EMAIL]"
+            redacted_fields.append("customer_email")
+        else:
+            if str(val).strip() != "":
+                redacted_fields.append(key)
+
+    if redacted_fields:
+        sanitized["redacted_fields"] = sorted(set(redacted_fields))
+    return sanitized
 
 
 def neutralize_csv_cell(value: object) -> str:
@@ -116,6 +285,11 @@ def parse_date(raw: object, *, prefer_mdy: bool = False) -> datetime | None:
 
 
 def mask_and_hash_email(email: str, salt: str) -> tuple[str, str]:
+    """Return (masked_email, salted_sha256_pseudonym).
+
+    Note: This is deterministic pseudonymization (not full anonymization);
+    protect and rotate LEDGERCLEAN_PII_SALT accordingly.
+    """
     normalized = email.strip().lower()
     local, domain = normalized.split("@", 1)
     if len(local) <= 1:
@@ -153,8 +327,8 @@ def transform_rows(
                 source_file=source_file,
                 row_number=num,
                 reason_code=code,
-                reason_detail=detail,
-                raw=dict(raw),
+                reason_detail=scrub_pii_text(detail)[:240],
+                raw=sanitize_quarantine_payload(raw, pii_salt=pii_salt),
             )
         )
 
@@ -199,7 +373,8 @@ def transform_rows(
         email_masked: str | None = None
         if raw_email:
             if not _EMAIL_RE.match(raw_email):
-                fail(num, raw, "INVALID_EMAIL", f"Malformed email address: {raw_email!r}")
+                # Never echo malformed email text into quarantine or logs
+                fail(num, raw, "INVALID_EMAIL", "Malformed email address (value redacted)")
                 continue
             email_masked, customer_hash = mask_and_hash_email(raw_email, pii_salt)
 
@@ -211,6 +386,7 @@ def transform_rows(
         fx_to_usd = 1.0 / rate_per_usd
         amount_usd = round(amount * fx_to_usd, 2)
         quarter = ((dt.month - 1) // 3) + 1
+        safe_note = scrub_pii_text(str(c.get("note", "")).strip())
 
         try:
             order = CleanOrder(
@@ -234,7 +410,7 @@ def transform_rows(
                 fx_rate_to_usd=round(fx_to_usd, 8),
                 amount_usd=amount_usd,
                 status=status,  # type: ignore[arg-type]
-                note=str(c.get("note", "")).strip(),
+                note=safe_note,
                 source_file=source_file,
             )
         except ValidationError as exc:
