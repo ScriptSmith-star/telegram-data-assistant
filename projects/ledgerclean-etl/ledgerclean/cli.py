@@ -3,13 +3,22 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import sys
 from dataclasses import asdict
 from pathlib import Path
 
+import httpx
+
 from ledgerclean import __version__
+from ledgerclean.extract import DEFAULT_MAX_FILE_BYTES
 from ledgerclean.report import generate_reports
-from ledgerclean.transform import DEFAULT_QUARANTINE_TTL_DAYS, resolve_pii_salt
+from ledgerclean.transform import (
+    DEFAULT_QUARANTINE_TTL_DAYS,
+    resolve_pii_salt,
+    scrub_secrets_and_pii,
+    validate_quarantine_ttl_days,
+)
 from ledgerclean.warehouse import Warehouse
 
 
@@ -21,12 +30,26 @@ def _default_env() -> str:
     return os.getenv("LEDGERCLEAN_ENV") or os.getenv("APP_ENV") or "development"
 
 
-def _default_ttl() -> int:
-    raw = os.getenv("LEDGERCLEAN_QUARANTINE_TTL_DAYS", str(DEFAULT_QUARANTINE_TTL_DAYS))
-    try:
-        return max(1, int(raw))
-    except ValueError:
+def _resolve_ttl_days(cli_value: int | None) -> int:
+    if cli_value is not None:
+        return validate_quarantine_ttl_days(cli_value)
+    raw = os.getenv("LEDGERCLEAN_QUARANTINE_TTL_DAYS")
+    if raw is None or not raw.strip():
         return DEFAULT_QUARANTINE_TTL_DAYS
+    try:
+        parsed = int(raw.strip())
+    except ValueError as exc:
+        raise ValueError(
+            f"Invalid LEDGERCLEAN_QUARANTINE_TTL_DAYS={raw!r}: expected an integer between 1 and 3650."
+        ) from exc
+    return validate_quarantine_ttl_days(parsed)
+
+
+def _read_salt_file(salt_file: str) -> str:
+    p = Path(salt_file)
+    if not p.is_file():
+        raise ValueError(f"PII salt file not found: {p}")
+    return p.read_text(encoding="utf-8").strip()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -40,19 +63,42 @@ def build_parser() -> argparse.ArgumentParser:
     p_ing = sub.add_parser("ingest", help="Ingest CSV/TSV/JSON/JSONL files into the SQLite warehouse.")
     p_ing.add_argument("--input", required=True, help="File or directory path containing input files.")
     p_ing.add_argument("--db", default=_default_db(), help="SQLite database path.")
-    p_ing.add_argument("--env", default=_default_env(), help="Runtime environment (development|test|staging|production).")
-    p_ing.add_argument("--fx-mode", choices=("offline", "live"), default=os.getenv("LEDGERCLEAN_FX_MODE", "offline"))
-    p_ing.add_argument("--fx-url", default=None, help="Optional FX JSON endpoint (open.er-api or MarketPulse API).")
     p_ing.add_argument(
-        "--pii-salt",
-        default=os.getenv("LEDGERCLEAN_PII_SALT"),
-        help="Salt for SHA-256 customer pseudonymization (required, >=32 chars in staging/production).",
+        "--env",
+        default=_default_env(),
+        help="Runtime environment (development|test|staging|production).",
+    )
+    p_ing.add_argument(
+        "--fx-mode",
+        choices=("offline", "live"),
+        default=os.getenv("LEDGERCLEAN_FX_MODE", "offline"),
+    )
+    p_ing.add_argument(
+        "--fx-url",
+        default=None,
+        help="Optional FX JSON endpoint (open.er-api or MarketPulse API). Pass auth via LEDGERCLEAN_FX_API_KEY env var.",
+    )
+    p_ing.add_argument(
+        "--fx-fallback",
+        action="store_true",
+        help="Fall back to offline FX table if remote FX fetch fails (default: fail closed).",
+    )
+    p_ing.add_argument(
+        "--pii-salt-file",
+        default=None,
+        help="Path to a file containing the SHA-256 pseudonymization salt (preferred alternative: LEDGERCLEAN_PII_SALT env var).",
     )
     p_ing.add_argument(
         "--quarantine-ttl-days",
         type=int,
-        default=_default_ttl(),
-        help=f"Retention period in days for sanitized quarantine rows (default: {DEFAULT_QUARANTINE_TTL_DAYS}).",
+        default=None,
+        help=f"Retention period in days (1-3650) for sanitized quarantine rows (default: LEDGERCLEAN_QUARANTINE_TTL_DAYS or {DEFAULT_QUARANTINE_TTL_DAYS}).",
+    )
+    p_ing.add_argument(
+        "--max-file-bytes",
+        type=int,
+        default=DEFAULT_MAX_FILE_BYTES,
+        help=f"Maximum allowed size per input file in bytes (default: {DEFAULT_MAX_FILE_BYTES}).",
     )
     p_ing.add_argument("--force", action="store_true", help="Re-process files even if SHA-256 watermark exists.")
     p_ing.add_argument("--json", action="store_true", help="Print run summary as JSON.")
@@ -75,6 +121,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_pq = sub.add_parser("purge-quarantine", help="Delete expired quarantined rows (or rows older than N days).")
     p_pq.add_argument("--db", default=_default_db())
     p_pq.add_argument("--older-than-days", type=int, default=None)
+    p_pq.add_argument(
+        "--include-unbounded",
+        action="store_true",
+        help="Also delete legacy rows whose expires_at_ms is NULL once older than the default 30-day TTL.",
+    )
     p_pq.add_argument("--json", action="store_true")
 
     p_ver = sub.add_parser("verify", help="Verify warehouse foreign keys, duplicates, and PII hygiene.")
@@ -85,9 +136,25 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    # Reject passing the raw salt via CLI argument so it is never exposed in process listings (ps / /proc).
+    if any(tok == "--pii-salt" or tok.startswith("--pii-salt=") for tok in raw_argv):
+        print(
+            "Configuration error: --pii-salt is disabled to prevent leaking secrets in process arguments. "
+            "Provide the salt via the LEDGERCLEAN_PII_SALT environment variable or --pii-salt-file <path>.",
+            file=sys.stderr,
+        )
+        return 2
+
     parser = build_parser()
-    args = parser.parse_args(argv)
-    wh = Warehouse(args.db)
+    args = parser.parse_args(raw_argv)
+
+    try:
+        wh = Warehouse(args.db)
+    except (OSError, sqlite3.Error) as exc:
+        print(f"Database error: {scrub_secrets_and_pii(str(exc))}", file=sys.stderr)
+        return 1
+
     try:
         wh.migrate()
         if args.command == "ingest":
@@ -95,10 +162,18 @@ def main(argv: list[str] | None = None) -> int:
             if not in_path.exists():
                 print(f"Error: input path not found: {in_path}", file=sys.stderr)
                 return 2
+            if args.max_file_bytes < 1024:
+                print("Configuration error: --max-file-bytes must be at least 1024.", file=sys.stderr)
+                return 2
             try:
-                pii_salt, is_ephemeral = resolve_pii_salt(args.pii_salt, env=args.env)
-            except ValueError as exc:
-                print(f"Configuration error: {exc}", file=sys.stderr)
+                ttl_days = _resolve_ttl_days(args.quarantine_ttl_days)
+                if args.pii_salt_file:
+                    raw_salt: str | None = _read_salt_file(args.pii_salt_file)
+                else:
+                    raw_salt = os.getenv("LEDGERCLEAN_PII_SALT")
+                pii_salt, is_ephemeral = resolve_pii_salt(raw_salt, env=args.env)
+            except (ValueError, OSError) as exc:
+                print(f"Configuration error: {scrub_secrets_and_pii(str(exc))}", file=sys.stderr)
                 return 2
             if is_ephemeral:
                 print(
@@ -106,14 +181,18 @@ def main(argv: list[str] | None = None) -> int:
                     "(set LEDGERCLEAN_PII_SALT for deterministic pseudonymization across separate runs).",
                     file=sys.stderr,
                 )
+            fx_api_key = os.getenv("LEDGERCLEAN_FX_API_KEY") or None
             summary = wh.ingest_path(
                 in_path,
                 pii_salt=pii_salt,
                 env=args.env,
                 fx_mode=args.fx_mode,
                 fx_url=args.fx_url,
+                fx_api_key=fx_api_key,
+                allow_fx_fallback=args.fx_fallback,
                 force=args.force,
-                quarantine_ttl_days=args.quarantine_ttl_days,
+                quarantine_ttl_days=ttl_days,
+                max_file_bytes=args.max_file_bytes,
             )
             if args.json:
                 print(json.dumps(asdict(summary), indent=2))
@@ -140,6 +219,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "runs":
+            if args.limit < 1 or args.limit > 1000:
+                print("Configuration error: --limit must be between 1 and 1000.", file=sys.stderr)
+                return 2
             runs = wh.list_runs(limit=args.limit)
             if args.json:
                 print(json.dumps(runs, indent=2))
@@ -152,6 +234,9 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "quarantine":
+            if args.limit < 1 or args.limit > 1000:
+                print("Configuration error: --limit must be between 1 and 1000.", file=sys.stderr)
+                return 2
             rows = wh.list_quarantine(limit=args.limit)
             if args.json:
                 print(json.dumps(rows, indent=2))
@@ -161,7 +246,13 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if args.command == "purge-quarantine":
-            deleted = wh.purge_quarantine(older_than_days=args.older_than_days)
+            if args.older_than_days is not None and args.older_than_days < 0:
+                print("Configuration error: --older-than-days must be >= 0.", file=sys.stderr)
+                return 2
+            deleted = wh.purge_quarantine(
+                older_than_days=args.older_than_days,
+                include_unbounded=args.include_unbounded,
+            )
             if args.json:
                 print(json.dumps({"deleted": deleted}))
             else:
@@ -175,6 +266,12 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 print(f"Integrity OK: {res['ok']} | counts={res['counts']}")
             return 0 if res["ok"] else 1
+    except (ValueError, OSError) as exc:
+        print(f"Error: {scrub_secrets_and_pii(str(exc))}", file=sys.stderr)
+        return 2
+    except (httpx.HTTPError, sqlite3.Error) as exc:
+        print(f"Runtime error: {scrub_secrets_and_pii(str(exc))}", file=sys.stderr)
+        return 1
     finally:
         wh.close()
     return 0

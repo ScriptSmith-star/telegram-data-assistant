@@ -8,18 +8,39 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from ledgerclean.extract import discover_files, extract_file
+from ledgerclean.extract import DEFAULT_MAX_FILE_BYTES, discover_files, extract_file
 from ledgerclean.fx import load_fx_rates
 from ledgerclean.models import CleanOrder, QuarantineRecord
 from ledgerclean.transform import (
     DEFAULT_QUARANTINE_TTL_DAYS,
     contains_raw_pii,
+    scrub_secrets_and_pii,
     transform_rows,
     validate_pii_salt,
+    validate_quarantine_ttl_days,
 )
 
 DEFAULT_MIGRATIONS_DIR = Path(__file__).resolve().parent.parent / "migrations"
 DAY_MS = 86_400_000
+
+
+def _split_sql_statements(sql_text: str) -> list[str]:
+    """Split a SQL script into individual complete statements without implicit COMMIT."""
+    stmts: list[str] = []
+    buf = ""
+    for line in sql_text.splitlines(keepends=True):
+        stripped = line.strip()
+        if not buf.strip() and (not stripped or stripped.startswith("--")):
+            continue
+        buf += line
+        if sqlite3.complete_statement(buf):
+            candidate = buf.strip()
+            if candidate:
+                stmts.append(candidate)
+            buf = ""
+    if buf.strip():
+        stmts.append(buf.strip())
+    return stmts
 
 
 @dataclass
@@ -69,12 +90,25 @@ class Warehouse:
             ver = sql_file.name.split("_", 1)[0]
             if ver in existing:
                 continue
-            with self.conn:
-                self.conn.executescript(sql_file.read_text(encoding="utf-8"))
+            statements = _split_sql_statements(sql_file.read_text(encoding="utf-8"))
+            if self.conn.in_transaction:
+                self.conn.commit()
+            prev_iso = self.conn.isolation_level
+            self.conn.isolation_level = None
+            try:
+                self.conn.execute("BEGIN IMMEDIATE")
+                for stmt in statements:
+                    self.conn.execute(stmt)
                 self.conn.execute(
                     "INSERT INTO schema_migrations (version, name, applied_at_ms) VALUES (?, ?, ?)",
                     (ver, sql_file.name, now),
                 )
+                self.conn.execute("COMMIT")
+            except Exception:
+                self.conn.execute("ROLLBACK")
+                raise
+            finally:
+                self.conn.isolation_level = prev_iso
             applied.append(sql_file.name)
         return applied
 
@@ -98,7 +132,8 @@ class Warehouse:
     ) -> tuple[int, int]:
         loaded = 0
         dups = 0
-        expires_at_ms = now_ms + max(1, quarantine_ttl_days) * DAY_MS
+        ttl = validate_quarantine_ttl_days(quarantine_ttl_days)
+        expires_at_ms = now_ms + ttl * DAY_MS
         with self.conn:
             for o in orders:
                 self.conn.execute(
@@ -178,11 +213,15 @@ class Warehouse:
         env: str = "development",
         fx_mode: str = "offline",
         fx_url: str | None = None,
+        fx_api_key: str | None = None,
+        allow_fx_fallback: bool = False,
         force: bool = False,
         quarantine_ttl_days: int = DEFAULT_QUARANTINE_TTL_DAYS,
+        max_file_bytes: int = DEFAULT_MAX_FILE_BYTES,
         fx_rates_override: dict[str, float] | None = None,
     ) -> RunSummary:
         validate_pii_salt(pii_salt, env=env)
+        validate_quarantine_ttl_days(quarantine_ttl_days)
         self.migrate()
         now_ms = int(time.time() * 1000)
         run_id = f"run_{secrets.token_hex(6)}"
@@ -191,7 +230,12 @@ class Warehouse:
         if fx_rates_override is not None:
             fx_rates, fx_source = fx_rates_override, "override"
         else:
-            fx_rates, fx_source = load_fx_rates(mode=fx_mode, fx_url=fx_url)
+            fx_rates, fx_source = load_fx_rates(
+                mode=fx_mode,
+                fx_url=fx_url,
+                api_key=fx_api_key,
+                fallback_to_offline=allow_fx_fallback,
+            )
 
         with self.conn:
             self.conn.execute(
@@ -208,7 +252,7 @@ class Warehouse:
 
         try:
             for fpath in files:
-                extracted = extract_file(fpath)
+                extracted = extract_file(fpath, max_file_bytes=max_file_bytes)
                 if not force and self.has_watermark(extracted.sha256):
                     files_skipped += 1
                     continue
@@ -248,10 +292,11 @@ class Warehouse:
                     ),
                 )
         except Exception as exc:
+            safe_err = scrub_secrets_and_pii(f"{type(exc).__name__}: {exc}")[:500]
             with self.conn:
                 self.conn.execute(
                     "UPDATE etl_runs SET finished_at_ms = ?, status = 'failed', error_message = ? WHERE run_id = ?",
-                    (int(time.time() * 1000), str(exc), run_id),
+                    (int(time.time() * 1000), safe_err, run_id),
                 )
             raise
 
@@ -279,12 +324,30 @@ class Warehouse:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def purge_quarantine(self, *, older_than_days: int | None = None, now_ms: int | None = None) -> int:
+    def purge_quarantine(
+        self,
+        *,
+        older_than_days: int | None = None,
+        include_unbounded: bool = False,
+        now_ms: int | None = None,
+    ) -> int:
         ref_ms = now_ms if now_ms is not None else int(time.time() * 1000)
         with self.conn:
             if older_than_days is not None:
-                cutoff = ref_ms - max(0, older_than_days) * DAY_MS
+                if older_than_days < 0:
+                    raise ValueError("older_than_days must be >= 0")
+                cutoff = ref_ms - older_than_days * DAY_MS
                 cur = self.conn.execute("DELETE FROM quarantine_rows WHERE created_at_ms <= ?", (cutoff,))
+            elif include_unbounded:
+                legacy_cutoff = ref_ms - DEFAULT_QUARANTINE_TTL_DAYS * DAY_MS
+                cur = self.conn.execute(
+                    """
+                    DELETE FROM quarantine_rows
+                    WHERE (expires_at_ms IS NOT NULL AND expires_at_ms <= ?)
+                       OR (expires_at_ms IS NULL AND created_at_ms <= ?)
+                    """,
+                    (ref_ms, legacy_cutoff),
+                )
             else:
                 cur = self.conn.execute(
                     "DELETE FROM quarantine_rows WHERE expires_at_ms IS NOT NULL AND expires_at_ms <= ?",
@@ -307,10 +370,24 @@ class Warehouse:
             if contains_raw_pii(str(row["email_masked"] or "")) or contains_raw_pii(str(row["customer_hash"] or "")):
                 unmasked_fact += 1
 
+        unmasked_products = 0
+        for row in self.conn.execute("SELECT sku, product_name, category FROM dim_products").fetchall():
+            if any(contains_raw_pii(str(row[k] or "")) for k in ("sku", "product_name", "category")):
+                unmasked_products += 1
+
         unmasked_quarantine = 0
         for row in self.conn.execute("SELECT reason_detail, raw_json FROM quarantine_rows").fetchall():
             if contains_raw_pii(str(row["reason_detail"] or "")) or contains_raw_pii(str(row["raw_json"] or "")):
                 unmasked_quarantine += 1
+
+        unmasked_runs = 0
+        for row in self.conn.execute("SELECT error_message, fx_source FROM etl_runs").fetchall():
+            if contains_raw_pii(str(row["error_message"] or "")) or contains_raw_pii(str(row["fx_source"] or "")):
+                unmasked_runs += 1
+
+        unbounded_quarantine = int(
+            self.conn.execute("SELECT COUNT(*) FROM quarantine_rows WHERE expires_at_ms IS NULL").fetchone()[0]
+        )
 
         totals = self.conn.execute(
             """
@@ -324,12 +401,22 @@ class Warehouse:
                 (SELECT COUNT(*) FROM file_watermarks) AS file_watermarks
             """
         ).fetchone()
-        ok = len(fk_issues) == 0 and dup_orders == 0 and unmasked_fact == 0 and unmasked_quarantine == 0
+        ok = (
+            len(fk_issues) == 0
+            and dup_orders == 0
+            and unmasked_fact == 0
+            and unmasked_products == 0
+            and unmasked_quarantine == 0
+            and unmasked_runs == 0
+        )
         return {
             "ok": ok,
             "foreign_key_violations": len(fk_issues),
             "duplicate_order_ids": dup_orders,
             "unmasked_pii_in_fact": unmasked_fact,
+            "unmasked_pii_in_products": unmasked_products,
             "unmasked_pii_in_quarantine": unmasked_quarantine,
+            "unmasked_pii_in_runs": unmasked_runs,
+            "unbounded_quarantine_rows": unbounded_quarantine,
             "counts": dict(totals),
         }

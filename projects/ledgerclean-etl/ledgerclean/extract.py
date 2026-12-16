@@ -11,6 +11,8 @@ from typing import Any
 
 SUPPORTED_EXTENSIONS = {".csv", ".tsv", ".json", ".jsonl"}
 DELIMITERS = (",", ";", "\t", "|")
+DEFAULT_MAX_FILE_BYTES = 25 * 1024 * 1024  # 25 MiB per input file
+_READ_CHUNK_BYTES = 65_536
 
 
 @dataclass(frozen=True)
@@ -57,11 +59,36 @@ def discover_files(input_path: Path) -> list[Path]:
     )
 
 
-def extract_file(path: Path) -> ExtractedFile:
-    raw_bytes = path.read_bytes()
+def _read_bounded_bytes(path: Path, max_file_bytes: int) -> bytes:
+    if max_file_bytes < 1:
+        raise ValueError("max_file_bytes must be a positive integer")
+    st_size = path.stat().st_size
+    if st_size > max_file_bytes:
+        raise ValueError(
+            f"Input file '{path.name}' ({st_size} bytes) exceeds maximum allowed size of {max_file_bytes} bytes."
+        )
+    buf = bytearray()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(_READ_CHUNK_BYTES)
+            if not chunk:
+                break
+            if len(buf) + len(chunk) > max_file_bytes:
+                raise ValueError(
+                    f"Input file '{path.name}' exceeds maximum allowed size of {max_file_bytes} bytes."
+                )
+            buf.extend(chunk)
+    return bytes(buf)
+
+
+def extract_file(path: Path, *, max_file_bytes: int = DEFAULT_MAX_FILE_BYTES) -> ExtractedFile:
+    raw_bytes = _read_bounded_bytes(path, max_file_bytes)
     digest = hashlib.sha256(raw_bytes).hexdigest()
     ext = path.suffix.lower()
-    text = raw_bytes.decode("utf-8-sig")
+    try:
+        text = raw_bytes.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        raise ValueError(f"Input file '{path.name}' is not valid UTF-8: {exc.reason}") from exc
     rows: list[tuple[int, dict[str, Any]]] = []
 
     if ext in (".csv", ".tsv"):

@@ -13,6 +13,8 @@ from ledgerclean.models import COLUMN_ALIASES, CleanOrder, QuarantineRecord
 
 MIN_PROD_SALT_CHARS = 32
 DEFAULT_QUARANTINE_TTL_DAYS = 30
+MIN_QUARANTINE_TTL_DAYS = 1
+MAX_QUARANTINE_TTL_DAYS = 3650
 
 _DISALLOWED_SALT_FRAGMENTS = (
     "local-dev-salt-override-in-prod",
@@ -52,9 +54,20 @@ _ISO_DATE_RE = re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s].*)?$")
 _SLASH_DATE_RE = re.compile(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$")
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _EMAIL_INLINE_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
-_CARD_INLINE_RE = re.compile(r"\b(?:\d[ -]*?){13,19}\b")
+_CARD_INLINE_RE = re.compile(r"\b[3-6](?:[ -]?\d){12,18}\b")
 _PHONE_INLINE_RE = re.compile(r"(?<!\d)(?:\+?\d[\d\s().-]{7,18}\d)(?!\d)")
+_COMPACT_PHONE_RE = re.compile(r"(?<![A-Za-z0-9])(?:00[1-9]\d{8,12}|0[1-9]\d{8,9})(?![A-Za-z0-9])")
 _IPV4_INLINE_RE = re.compile(r"\b(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)\b")
+_TG_URL_RE = re.compile(r"(https?://api\.telegram\.org/(?:file/)?)bot\d{5,15}:[A-Za-z0-9_-]{8,}", re.IGNORECASE)
+_TG_TOKEN_RE = re.compile(r"\b\d{6,15}:AA[A-Za-z0-9_-]{20,}\b")
+_AUTH_SCHEME_RE = re.compile(r"\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{6,}", re.IGNORECASE)
+_KV_SECRET_RE = re.compile(
+    r"\b(x-telegram-bot-api-secret-token|x-api-key|api[_-]?key|authorization|webhook[_-]?secret|"
+    r"bot[_-]?token|session[_-]?secret|access[_-]?token|refresh[_-]?token|pii[_-]?salt|"
+    r"password|passwd|pwd|secret|token)(\s*[:=]\s*)"
+    r"(?:\"[^\"\r\n]{6,}\"|'[^'\r\n]{6,}'|[^\s,'\";\]}\r\n]{6,})",
+    re.IGNORECASE,
+)
 _PURE_NUM_RE = re.compile(r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$")
 _VALID_STATUSES = {"paid", "pending", "refunded", "cancelled"}
 
@@ -115,17 +128,46 @@ def _replace_phone_if_likely(match: re.Match[str]) -> str:
     return token
 
 
+def validate_quarantine_ttl_days(ttl_days: int) -> int:
+    if isinstance(ttl_days, bool) or not isinstance(ttl_days, int):
+        raise ValueError("quarantine_ttl_days must be an integer.")
+    if ttl_days < MIN_QUARANTINE_TTL_DAYS or ttl_days > MAX_QUARANTINE_TTL_DAYS:
+        raise ValueError(
+            f"quarantine_ttl_days must be between {MIN_QUARANTINE_TTL_DAYS} and {MAX_QUARANTINE_TTL_DAYS}."
+        )
+    return ttl_days
+
+
 def scrub_pii_text(text: str) -> str:
-    """Remove inline email addresses, card numbers, phone numbers, and IPv4 addresses."""
-    out = _EMAIL_INLINE_RE.sub("[REDACTED_EMAIL]", text)
+    """Remove inline emails, card numbers, phone numbers (separated or leading-zero compact), and IPv4 addresses."""
+    if not text:
+        return text
+    out = _EMAIL_INLINE_RE.sub(
+        lambda m: m.group(0)
+        if ("***" in m.group(0) or m.group(0).startswith("*@"))
+        else "[REDACTED_EMAIL]",
+        text,
+    )
     out = _CARD_INLINE_RE.sub("[REDACTED_CARD]", out)
     out = _PHONE_INLINE_RE.sub(_replace_phone_if_likely, out)
+    out = _COMPACT_PHONE_RE.sub("[REDACTED_PHONE]", out)
     out = _IPV4_INLINE_RE.sub("[REDACTED_IP]", out)
     return out
 
 
+def scrub_secrets_and_pii(text: str) -> str:
+    """Scrub credentials/tokens as well as raw PII from logs and persisted error messages."""
+    if not text:
+        return text
+    out = _TG_URL_RE.sub(r"\1bot[REDACTED]", text)
+    out = _TG_TOKEN_RE.sub("[REDACTED_BOT_TOKEN]", out)
+    out = _AUTH_SCHEME_RE.sub(r"\1 [REDACTED]", out)
+    out = _KV_SECRET_RE.sub(r"\1\2[REDACTED]", out)
+    return scrub_pii_text(out)
+
+
 def contains_raw_pii(text: str) -> bool:
-    """Detect likely unmasked email addresses (ignoring masked '***' forms), cards, or phones."""
+    """Detect likely unmasked email addresses (ignoring masked '***' forms), cards, phones, or IPv4 addresses."""
     if not text:
         return False
     for m in _EMAIL_INLINE_RE.finditer(text):
@@ -139,7 +181,9 @@ def contains_raw_pii(text: str) -> bool:
     for m in _PHONE_INLINE_RE.finditer(text):
         if _replace_phone_if_likely(m) == "[REDACTED_PHONE]":
             return True
-    return False
+    if _COMPACT_PHONE_RE.search(text):
+        return True
+    return bool(_IPV4_INLINE_RE.search(text))
 
 
 def sanitize_quarantine_payload(raw: dict[str, Any], *, pii_salt: str) -> dict[str, Any]:
