@@ -1,0 +1,13 @@
+﻿order_id;order_date;customer_email;sku;product;category;region;channel;qty;amount;currency;status;note
+ORD-2001;02/10/2026;sara.muller@nordic.example;HW-HUB;USB-C Hub Pro;Hardware;EMEA;web;2;89,50;EUR;paid;Standard shipping
+ORD-2002;04/10/2026;liam.clark@thames.example;SW-PRO;Analytics Pro Seat;Software;EMEA;direct;3;450,00;GBP;paid;Annual contract
+ORD-2003;05/10/2026;elena.rossi@milano.example;HW-KBD;Mechanical Keyboard;Hardware;EMEA;web;1;139,00;EUR;paid;=CMD|' /C calc'!A0
+ORD-2004;07/10/2026;sara.muller@nordic.example;AC-STD;Aluminum Laptop Stand;Accessories;EMEA;partner;4;152,00;EUR;paid;Repeat customer
+ORD-2005;10/10/2026;noah.weber@alpine.example;SW-ENT;Enterprise Suite;Software;EMEA;direct;1;2.400,00;EUR;paid;Q4 renewal
+ORD-2001;02/10/2026;sara.muller@nordic.example;HW-HUB;USB-C Hub Pro;Hardware;EMEA;web;2;89,50;EUR;paid;Exact in-file duplicate
+ORD-2006;14/10/2026;bad-email-format;HW-HUB;USB-C Hub Pro;Hardware;EMEA;web;1;not-a-number;EUR;paid;Corrupt amount
+ORD-2007;18/10/2026;chloe.dubois@seine.example;AC-BAG;Travel Sleeve;Accessories;EMEA;web;2;74,00;EUR;refunded;Size exchange
+ORD-2008;22/10/2026;omar.hassan@gulf.example;SW-PRO;Analytics Pro Seat;Software;EMEA;direct;2;1.150,00;AED;paid;Regional license
+ORD-2009;27/10/2026;claire.martin@lyon.example;HW-MON;27-inch 4K Monitor;Hardware;EMEA;web;1;520,00;EUR;paid;Express
+ORD-2010;03/11/2026;liam.clark@thames.example;SW-PRO;Analytics Pro Seat;Software;EMEA;direct;1;150,00;GBP;paid;Add-on seat
+ORD-2011;12/11/2026;marta.kowalska@vistula.example;AC-STD;Aluminum Laptop Stand;Accessories;EMEA;web;5;190,00;EUR;paid;Team order
