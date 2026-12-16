@@ -138,8 +138,9 @@ function parseCliArgs(args: string[]): { dbPath: string; checkCsv?: string } {
 }
 
 export async function runSimulator(args: string[] = process.argv.slice(2)): Promise<void> {
-  if (process.env.NODE_ENV?.trim().toLowerCase() === 'production') {
-    throw new Error('Offline simulator is disabled when NODE_ENV=production.');
+  const envLower = process.env.NODE_ENV?.trim().toLowerCase();
+  if (envLower === 'production' || envLower === 'staging') {
+    throw new Error(`Offline simulator is disabled when NODE_ENV=${envLower}.`);
   }
 
   const { dbPath, checkCsv } = parseCliArgs(args);

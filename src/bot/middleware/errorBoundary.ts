@@ -1,4 +1,5 @@
 import { type MiddlewareFn } from 'grammy';
+import { redactText } from '../../redact.js';
 import { errorSignature } from '../../services/events.js';
 import { type BotContext } from '../context.js';
 import { replyHtml } from '../format/html.js';
@@ -14,13 +15,16 @@ export async function handleBotError(ctx: BotContext, err: unknown): Promise<voi
   const chatId = ctx.chat?.id ?? null;
   const command = ctx.commandName ?? null;
 
-  const { errorId } = ctx.container.events.error('bot.error', errorObj.message || 'Unhandled error', {
+  const safeMessage = redactText(errorObj.message || 'Unhandled error');
+  const safeStack = errorObj.stack ? redactText(errorObj.stack) : undefined;
+
+  const { errorId } = ctx.container.events.error('bot.error', safeMessage, {
     userId,
     chatId,
     command,
     data: {
       name: errorObj.name,
-      stack: errorObj.stack,
+      stack: safeStack,
       updateId: ctx.update?.update_id,
       cid: ctx.correlationId,
     },
@@ -41,9 +45,9 @@ export async function handleBotError(ctx: BotContext, err: unknown): Promise<voi
           type: 'bot.error',
           command,
           userId,
-          message: errorObj.message || 'Unhandled error',
+          message: safeMessage,
         }),
-        summary: `Error ${errorId}: ${errorObj.message.slice(0, 60)}`,
+        summary: `Error ${errorId}: ${safeMessage.slice(0, 60)}`,
       },
     });
   } catch (notifyErr) {

@@ -54,8 +54,11 @@ export function acquireInstanceLock(
 
   const tryCreate = (): number => {
     const fd = fs.openSync(lockPath, 'wx', 0o600);
-    fs.writeFileSync(fd, `${payload}\n`, 'utf8');
-    fs.closeSync(fd);
+    try {
+      fs.writeFileSync(fd, `${payload}\n`, 'utf8');
+    } finally {
+      fs.closeSync(fd);
+    }
     return currentPid;
   };
 

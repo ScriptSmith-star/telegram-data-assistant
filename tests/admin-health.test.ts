@@ -1,9 +1,12 @@
+import http from 'node:http';
+import net from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createBot } from '../src/bot/createBot.js';
 import { MockTelegramTransport } from '../src/bot/transport.js';
 import { parseConfig } from '../src/config.js';
 import {
   type HealthPayload,
+  MAX_WEBHOOK_BODY_BYTES,
   closeHttpServer,
   createHttpServer,
   listenHttpServer,
@@ -239,5 +242,116 @@ describe('admin ops commands, /simulate, /health, and webhook', () => {
     expect(r3.status).toBe(503);
     const b3 = (await r3.json()) as HealthPayload;
     expect(b3.db).toBe('error');
+  });
+
+  it('enforces exact 2 MB webhook body limit with HTTP 413 (not ECONNRESET) and rejects malformed URLs with 400', async () => {
+    const { bot, container } = setup();
+    const secret = '9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08';
+    const server = createHttpServer({
+      container,
+      bot,
+      webhookPath: '/tg/hook',
+      webhookSecret: secret,
+    });
+    servers.push(server);
+    const port = await listenHttpServer(server, 0, '127.0.0.1');
+    const base = `http://127.0.0.1:${port}`;
+
+    const makeSizedUpdate = (updateId: number, targetBytes: number): Buffer => {
+      const prefix = `{"update_id":${updateId},"_pad":"`;
+      const suffix = '"}';
+      const padLen = targetBytes - Buffer.byteLength(prefix) - Buffer.byteLength(suffix);
+      return Buffer.from(prefix + 'a'.repeat(padLen) + suffix, 'utf8');
+    };
+
+    const rawHttpPost = (body: Buffer, chunked: boolean): Promise<{ status: number; body: string }> =>
+      new Promise((resolve, reject) => {
+        const headers: Record<string, string | number> = {
+          'content-type': 'application/json',
+          'x-telegram-bot-api-secret-token': secret,
+        };
+        if (chunked) {
+          headers['transfer-encoding'] = 'chunked';
+        } else {
+          headers['content-length'] = body.length;
+        }
+        let settled = false;
+        const req = http.request({ host: '127.0.0.1', port, path: '/tg/hook', method: 'POST', headers }, (res) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => {
+            if (!settled) {
+              settled = true;
+              resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') });
+            }
+          });
+        });
+        req.on('error', (err) => {
+          if (!settled) {
+            settled = true;
+            reject(err);
+          }
+        });
+        if (chunked) {
+          const step = 256 * 1024;
+          for (let off = 0; off < body.length; off += step) {
+            req.write(body.subarray(off, off + step));
+          }
+          req.end();
+        } else {
+          req.end(body);
+        }
+      });
+
+    // Just below limit (2 MB - 1) -> 200
+    const below = await fetch(`${base}/tg/hook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret },
+      body: makeSizedUpdate(9001, MAX_WEBHOOK_BODY_BYTES - 1),
+    });
+    expect(below.status).toBe(200);
+    expect(below.headers.get('x-frame-options')).toBe('DENY');
+    expect(below.headers.get('referrer-policy')).toBe('no-referrer');
+
+    // Exact limit (2 MB) -> 200
+    const exact = await fetch(`${base}/tg/hook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret },
+      body: makeSizedUpdate(9002, MAX_WEBHOOK_BODY_BYTES),
+    });
+    expect(exact.status).toBe(200);
+
+    // Above limit (2 MB + 1) via Content-Length (both fetch & node:http) -> 413
+    const overBuf = makeSizedUpdate(9003, MAX_WEBHOOK_BODY_BYTES + 1);
+    const overHttp = await rawHttpPost(overBuf, false);
+    expect(overHttp.status).toBe(413);
+    expect(JSON.parse(overHttp.body)).toEqual({ ok: false, error: 'Payload too large' });
+
+    const overFetch = await fetch(`${base}/tg/hook`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-telegram-bot-api-secret-token': secret },
+      body: makeSizedUpdate(9004, MAX_WEBHOOK_BODY_BYTES + 100_000),
+    });
+    expect(overFetch.status).toBe(413);
+
+    // Above limit via chunked transfer encoding (no Content-Length) -> 413
+    const overChunked = await rawHttpPost(makeSizedUpdate(9005, MAX_WEBHOOK_BODY_BYTES + 65_536), true);
+    expect(overChunked.status).toBe(413);
+
+    // Malformed URLs -> 400 (not 500)
+    const rawTcp = (requestLine: string): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const sock = net.connect(port, '127.0.0.1', () => {
+          sock.write(`${requestLine} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+        });
+        const chunks: Buffer[] = [];
+        sock.on('data', (c: Buffer) => chunks.push(c));
+        sock.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+        sock.on('error', reject);
+      });
+
+    expect((await rawTcp('GET //evil.example/health')).startsWith('HTTP/1.1 400 ')).toBe(true);
+    expect((await rawTcp('GET /tg/hook/%ZZ')).startsWith('HTTP/1.1 400 ')).toBe(true);
+    expect((await rawTcp('GET http://[::1')).startsWith('HTTP/1.1 400 ')).toBe(true);
   });
 });

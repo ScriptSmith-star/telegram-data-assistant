@@ -5,6 +5,12 @@ import { z } from 'zod';
 export const DEFAULT_SIMULATOR_OWNER_ID = 100_000_001;
 export const MIN_WEBHOOK_SECRET_BYTES = 32;
 export const MAX_WEBHOOK_SECRET_BYTES = 256;
+export const STRICT_NODE_ENVS = new Set(['production', 'staging']);
+
+export function isStrictNodeEnv(rawEnv?: string): boolean {
+  if (!rawEnv) return false;
+  return STRICT_NODE_ENVS.has(rawEnv.trim().toLowerCase());
+}
 
 const PLACEHOLDER_FRAGMENTS = [
   'replace-with',
@@ -22,6 +28,12 @@ const PLACEHOLDER_FRAGMENTS = [
   'long-random-secret',
   'default-secret',
   'password',
+  'offline_mock',
+  'offline-mock',
+  'demo-token',
+  'demo_token',
+  'test-token',
+  'test_token',
 ];
 
 const TELEGRAM_WEBHOOK_SECRET_RE = /^[A-Za-z0-9_-]+$/;
@@ -112,14 +124,14 @@ const envSchema = z
   })
   .superRefine((data, ctx) => {
     const envLower = data.NODE_ENV.toLowerCase();
-    const isProd = envLower === 'production';
+    const isStrict = STRICT_NODE_ENVS.has(envLower);
 
-    if (isProd) {
+    if (isStrict) {
       if (!data.BOT_TOKEN) {
         ctx.addIssue({
           code: 'custom',
           path: ['BOT_TOKEN'],
-          message: 'BOT_TOKEN is required when NODE_ENV=production (demo simulator is disabled in production)',
+          message: `BOT_TOKEN is required when NODE_ENV=${envLower} (offline simulator is disabled in staging and production)`,
         });
       } else {
         const lowerTok = data.BOT_TOKEN.toLowerCase();
@@ -127,7 +139,13 @@ const envSchema = z
           ctx.addIssue({
             code: 'custom',
             path: ['BOT_TOKEN'],
-            message: 'BOT_TOKEN must not be a sample or placeholder value in production',
+            message: `BOT_TOKEN must not be a sample or placeholder value when NODE_ENV=${envLower}`,
+          });
+        } else if (new Set(data.BOT_TOKEN).size < 8) {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['BOT_TOKEN'],
+            message: `BOT_TOKEN has insufficient entropy when NODE_ENV=${envLower}`,
           });
         }
       }
@@ -136,13 +154,13 @@ const envSchema = z
         ctx.addIssue({
           code: 'custom',
           path: ['OWNER_TELEGRAM_ID'],
-          message: 'OWNER_TELEGRAM_ID is required when NODE_ENV=production',
+          message: `OWNER_TELEGRAM_ID is required when NODE_ENV=${envLower}`,
         });
       } else if (data.OWNER_TELEGRAM_ID === DEFAULT_SIMULATOR_OWNER_ID) {
         ctx.addIssue({
           code: 'custom',
           path: ['OWNER_TELEGRAM_ID'],
-          message: `OWNER_TELEGRAM_ID must not remain the default simulator ID (${DEFAULT_SIMULATOR_OWNER_ID}) in production`,
+          message: `OWNER_TELEGRAM_ID must not remain the default simulator ID (${DEFAULT_SIMULATOR_OWNER_ID}) when NODE_ENV=${envLower}`,
         });
       }
 
@@ -150,7 +168,7 @@ const envSchema = z
         ctx.addIssue({
           code: 'custom',
           path: ['DEMO_MODE'],
-          message: 'DEMO_MODE=true is not permitted when NODE_ENV=production',
+          message: `DEMO_MODE=true is not permitted when NODE_ENV=${envLower}`,
         });
       }
 
@@ -158,12 +176,12 @@ const envSchema = z
         ctx.addIssue({
           code: 'custom',
           path: ['PROVIDER'],
-          message: 'PROVIDER=mock is not permitted when NODE_ENV=production; set PROVIDER=live',
+          message: `PROVIDER=mock is not permitted when NODE_ENV=${envLower}; set PROVIDER=live`,
         });
       }
     }
 
-    if (data.BOT_TOKEN && data.OWNER_TELEGRAM_ID === undefined && !isProd) {
+    if (data.BOT_TOKEN && data.OWNER_TELEGRAM_ID === undefined && !isStrict) {
       ctx.addIssue({
         code: 'custom',
         path: ['OWNER_TELEGRAM_ID'],
@@ -180,13 +198,13 @@ const envSchema = z
       }
 
       if (parsedUrl) {
-        if (isProd && parsedUrl.protocol !== 'https:') {
+        if (isStrict && parsedUrl.protocol !== 'https:') {
           ctx.addIssue({
             code: 'custom',
             path: ['WEBHOOK_URL'],
-            message: 'WEBHOOK_URL must use https:// when NODE_ENV=production',
+            message: `WEBHOOK_URL must use https:// when NODE_ENV=${envLower}`,
           });
-        } else if (!isProd && parsedUrl.protocol === 'http:') {
+        } else if (!isStrict && parsedUrl.protocol === 'http:') {
           const host = parsedUrl.hostname.toLowerCase();
           if (host !== 'localhost' && host !== '127.0.0.1' && host !== '::1') {
             ctx.addIssue({
@@ -197,11 +215,20 @@ const envSchema = z
           }
         }
 
-        if (isProd && (parsedUrl.hostname === 'bot.example.com' || parsedUrl.hostname.endsWith('.example.com'))) {
+        const hostLower = parsedUrl.hostname.toLowerCase();
+        if (isStrict && (hostLower === 'example.com' || hostLower.endsWith('.example.com'))) {
           ctx.addIssue({
             code: 'custom',
             path: ['WEBHOOK_URL'],
-            message: 'WEBHOOK_URL must not use an example.com placeholder host in production',
+            message: `WEBHOOK_URL must not use an example.com placeholder host when NODE_ENV=${envLower}`,
+          });
+        }
+
+        if (parsedUrl.pathname === '/health') {
+          ctx.addIssue({
+            code: 'custom',
+            path: ['WEBHOOK_URL'],
+            message: 'WEBHOOK_URL path must not collide with /health',
           });
         }
       }
@@ -238,6 +265,7 @@ const envSchema = z
 export interface AppConfig {
   nodeEnv: string;
   isProduction: boolean;
+  isStrictEnv: boolean;
   botToken?: string;
   ownerTelegramId: number;
   ownerIdDefaulted: boolean;
@@ -287,20 +315,23 @@ export function parseConfig(
   }
 
   const data = parsed.data;
-  const isProduction = data.NODE_ENV.toLowerCase() === 'production';
+  const envLower = data.NODE_ENV.toLowerCase();
+  const isProduction = envLower === 'production';
+  const isStrictEnv = STRICT_NODE_ENVS.has(envLower);
 
   if (options.requireToken && !data.BOT_TOKEN) {
-    throw new Error('Invalid environment configuration:\n  - BOT_TOKEN: required in production mode');
+    throw new Error(`Invalid environment configuration:\n  - BOT_TOKEN: required when NODE_ENV=${envLower}`);
   }
 
   const ownerIdDefaulted = data.OWNER_TELEGRAM_ID === undefined;
-  // Fail-safe defaults: production defaults to live provider & demo mode disabled.
-  const provider = data.PROVIDER ?? (isProduction ? 'live' : 'mock');
-  const demoMode = data.DEMO_MODE ?? !isProduction;
+  // Fail-safe defaults: staging and production default to live provider & demo mode disabled.
+  const provider = data.PROVIDER ?? (isStrictEnv ? 'live' : 'mock');
+  const demoMode = data.DEMO_MODE ?? !isStrictEnv;
 
   return {
     nodeEnv: data.NODE_ENV,
     isProduction,
+    isStrictEnv,
     botToken: data.BOT_TOKEN,
     ownerTelegramId: data.OWNER_TELEGRAM_ID ?? DEFAULT_SIMULATOR_OWNER_ID,
     ownerIdDefaulted,

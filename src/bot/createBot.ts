@@ -6,6 +6,7 @@ import { type AppConfig } from '../config.js';
 import { type AppDatabase } from '../db/index.js';
 import { createRepos } from '../db/repos/index.js';
 import { type AppLogger, createLogger } from '../logger.js';
+import { redactText } from '../redact.js';
 import { AccessService } from '../services/access.js';
 import { AlertsService } from '../services/alerts.js';
 import { DigestService } from '../services/digest.js';
@@ -64,7 +65,12 @@ export function createTelegramFileDownloader(token: string, maxBytes: number): F
       throw new Error(`FILE_TOO_LARGE:${file.file_size}`);
     }
     const url = `https://api.telegram.org/file/bot${token}/${file.file_path}`;
-    const res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    let res: Response;
+    try {
+      res = await fetch(url, { signal: AbortSignal.timeout(15_000) });
+    } catch (err) {
+      throw new Error(redactText(`Failed to download Telegram file: ${err instanceof Error ? err.message : String(err)}`));
+    }
     if (!res.ok) {
       throw new Error(`Failed to download Telegram file (HTTP ${res.status})`);
     }

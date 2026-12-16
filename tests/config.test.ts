@@ -186,12 +186,82 @@ describe('config', () => {
     expect(() => parseConfig({ DEFAULT_TZ: 'Mars/Olympus' })).toThrow(/DEFAULT_TZ/);
   });
 
-  it('refuses to start runSimulator when NODE_ENV=production', async () => {
+  it('treats NODE_ENV=staging as a strict environment rejecting unsafe defaults', () => {
+    expect(() => parseConfig({ NODE_ENV: 'staging' })).toThrow(/BOT_TOKEN/);
+    expect(() => parseConfig({ NODE_ENV: 'staging', BOT_TOKEN: VALID_BOT_TOKEN })).toThrow(
+      /OWNER_TELEGRAM_ID/,
+    );
+    expect(() =>
+      parseConfig({
+        NODE_ENV: 'staging',
+        BOT_TOKEN: VALID_BOT_TOKEN,
+        OWNER_TELEGRAM_ID: String(DEFAULT_SIMULATOR_OWNER_ID),
+      }),
+    ).toThrow(/default simulator ID/);
+    expect(() =>
+      parseConfig({
+        NODE_ENV: 'staging',
+        BOT_TOKEN: VALID_BOT_TOKEN,
+        OWNER_TELEGRAM_ID: '412890123',
+        PROVIDER: 'mock',
+      }),
+    ).toThrow(/PROVIDER/);
+    expect(() =>
+      parseConfig({
+        NODE_ENV: 'staging',
+        BOT_TOKEN: VALID_BOT_TOKEN,
+        OWNER_TELEGRAM_ID: '412890123',
+        DEMO_MODE: 'true',
+      }),
+    ).toThrow(/DEMO_MODE/);
+    expect(() =>
+      parseConfig({
+        NODE_ENV: 'staging',
+        BOT_TOKEN: VALID_BOT_TOKEN,
+        OWNER_TELEGRAM_ID: '412890123',
+        WEBHOOK_URL: 'http://staging.acme.org/hook',
+        WEBHOOK_SECRET: STRONG_WEBHOOK_SECRET,
+      }),
+    ).toThrow(/https/);
+    expect(() =>
+      parseConfig({
+        NODE_ENV: 'staging',
+        BOT_TOKEN: '000000:OFFLINE_MOCK_TOKEN',
+        OWNER_TELEGRAM_ID: '412890123',
+      }),
+    ).toThrow(/placeholder/);
+    expect(() =>
+      parseConfig({
+        NODE_ENV: 'staging',
+        BOT_TOKEN: VALID_BOT_TOKEN,
+        OWNER_TELEGRAM_ID: '412890123',
+        WEBHOOK_URL: 'https://staging.acme.org/health',
+        WEBHOOK_SECRET: STRONG_WEBHOOK_SECRET,
+      }),
+    ).toThrow(/\/health/);
+
+    // Safe staging config succeeds and defaults to live + demoMode=false
+    const safeStaging = parseConfig({
+      NODE_ENV: 'staging',
+      BOT_TOKEN: VALID_BOT_TOKEN,
+      OWNER_TELEGRAM_ID: '412890123',
+      WEBHOOK_URL: 'https://staging.acme.org/telegram/webhook',
+      WEBHOOK_SECRET: STRONG_WEBHOOK_SECRET,
+    });
+    expect(safeStaging.isStrictEnv).toBe(true);
+    expect(safeStaging.isProduction).toBe(false);
+    expect(safeStaging.provider).toBe('live');
+    expect(safeStaging.demoMode).toBe(false);
+  });
+
+  it('refuses to start runSimulator when NODE_ENV=production or staging', async () => {
     const prev = process.env.NODE_ENV;
-    process.env.NODE_ENV = 'production';
     try {
       const { runSimulator } = await import('../src/simulate.js');
-      await expect(runSimulator(['--db', ':memory:'])).rejects.toThrow(/production/i);
+      for (const strictEnv of ['production', 'staging']) {
+        process.env.NODE_ENV = strictEnv;
+        await expect(runSimulator(['--db', ':memory:'])).rejects.toThrow(new RegExp(strictEnv, 'i'));
+      }
     } finally {
       if (prev === undefined) delete process.env.NODE_ENV;
       else process.env.NODE_ENV = prev;

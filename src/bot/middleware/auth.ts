@@ -4,6 +4,7 @@ import { replyHtml } from '../format/html.js';
 import { messages } from '../messages.js';
 
 const UNKNOWN_NOTICE_COOLDOWN_MS = 10 * 60_000;
+const MAX_TRACKED_UNKNOWN_USERS = 10_000;
 
 export function buildRestrictedKeyboard(): InlineKeyboard {
   return new InlineKeyboard().text('📩 Request access', 'req:access');
@@ -79,6 +80,17 @@ export function createAuthMiddleware(): MiddlewareFn<BotContext> {
 
     const prev = lastNoticeAt.get(from.id);
     if (prev === undefined || nowMs - prev >= UNKNOWN_NOTICE_COOLDOWN_MS) {
+      if (lastNoticeAt.size >= MAX_TRACKED_UNKNOWN_USERS) {
+        for (const [uid, ts] of lastNoticeAt.entries()) {
+          if (nowMs - ts >= UNKNOWN_NOTICE_COOLDOWN_MS) lastNoticeAt.delete(uid);
+        }
+        while (lastNoticeAt.size >= MAX_TRACKED_UNKNOWN_USERS) {
+          const oldest = lastNoticeAt.keys().next().value;
+          if (oldest === undefined) break;
+          lastNoticeAt.delete(oldest);
+        }
+      }
+      lastNoticeAt.delete(from.id);
       lastNoticeAt.set(from.id, nowMs);
       if (ctx.chat) {
         await replyHtml(ctx, messages.restrictedNotice, { replyMarkup: buildRestrictedKeyboard() });

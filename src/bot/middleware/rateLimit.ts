@@ -11,9 +11,23 @@ interface Bucket {
 
 const CAPACITY = 20;
 const REFILL_PER_MS = CAPACITY / 60_000;
+const MAX_TRACKED_BUCKETS = 10_000;
+const STALE_BUCKET_MS = 10 * 60_000;
 
 export function createRateLimitMiddleware(): MiddlewareFn<BotContext> {
   const buckets = new Map<number, Bucket>();
+
+  const evictStale = (nowMs: number): void => {
+    if (buckets.size < MAX_TRACKED_BUCKETS) return;
+    for (const [uid, b] of buckets.entries()) {
+      if (nowMs - b.lastRefillMs >= STALE_BUCKET_MS) buckets.delete(uid);
+    }
+    while (buckets.size >= MAX_TRACKED_BUCKETS) {
+      const oldest = buckets.keys().next().value;
+      if (oldest === undefined) break;
+      buckets.delete(oldest);
+    }
+  };
 
   return async (ctx, next) => {
     const userId = ctx.from?.id;
@@ -30,9 +44,12 @@ export function createRateLimitMiddleware(): MiddlewareFn<BotContext> {
     const nowMs = ctx.container.clock.nowMs();
     let bucket = buckets.get(userId);
     if (!bucket) {
+      evictStale(nowMs);
       bucket = { tokens: CAPACITY, lastRefillMs: nowMs, warned: false };
       buckets.set(userId, bucket);
     } else {
+      buckets.delete(userId);
+      buckets.set(userId, bucket);
       const elapsed = Math.max(0, nowMs - bucket.lastRefillMs);
       if (elapsed > 0) {
         bucket.tokens = Math.min(CAPACITY, bucket.tokens + elapsed * REFILL_PER_MS);

@@ -1,24 +1,27 @@
 import { createBot } from './bot/createBot.js';
 import { syncDefaultCommands, syncUserCommands } from './bot/menu.js';
 import { createSystemClock } from './clock.js';
-import { loadConfig } from './config.js';
+import { isStrictNodeEnv, loadConfig } from './config.js';
 import { openDatabase } from './db/index.js';
 import { acquireInstanceLock } from './db/lock.js';
 import { runMigrations } from './db/migrate.js';
 import { closeHttpServer, createHttpServer, listenHttpServer } from './http/health.js';
 import { JobScheduler } from './jobs/scheduler.js';
 import { createLogger } from './logger.js';
+import { redactText } from './redact.js';
 import { runSimulator } from './simulate.js';
 
 async function main(): Promise<void> {
-  const isProdEnv = process.env.NODE_ENV?.trim().toLowerCase() === 'production';
-  const config = loadConfig({ requireToken: isProdEnv });
+  const isStrict = isStrictNodeEnv(process.env.NODE_ENV);
+  const config = loadConfig({ requireToken: isStrict });
 
   if (!config.botToken) {
-    if (config.isProduction) {
-      throw new Error('BOT_TOKEN is required when NODE_ENV=production. Refusing to start offline simulator.');
+    if (config.isStrictEnv) {
+      throw new Error(
+        `BOT_TOKEN is required when NODE_ENV=${config.nodeEnv}. Refusing to start offline simulator.`,
+      );
     }
-    console.log('No BOT_TOKEN set (non-production) — starting in offline simulator mode.');
+    console.log('No BOT_TOKEN set (non-strict environment) — starting in offline simulator mode.');
     await runSimulator(process.argv.slice(2));
     return;
   }
@@ -27,7 +30,13 @@ async function main(): Promise<void> {
   const clock = createSystemClock();
   const instanceLock = acquireInstanceLock(config.databasePath);
   process.once('exit', () => instanceLock.release());
-  const db = openDatabase(config.databasePath);
+  let db: ReturnType<typeof openDatabase>;
+  try {
+    db = openDatabase(config.databasePath);
+  } catch (err) {
+    instanceLock.release();
+    throw err;
+  }
   const mig = runMigrations(db, undefined, clock.nowMs());
   logger.info(
     {
@@ -153,6 +162,7 @@ async function main(): Promise<void> {
 }
 
 main().catch((err: unknown) => {
-  console.error('Fatal startup error:', err);
+  const msg = err instanceof Error ? redactText(err.stack ?? err.message) : redactText(String(err));
+  console.error('Fatal startup error:', msg);
   process.exit(1);
 });

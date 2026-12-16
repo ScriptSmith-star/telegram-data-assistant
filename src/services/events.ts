@@ -3,6 +3,7 @@ import { type Clock } from '../clock.js';
 import { type EventsRepo } from '../db/repos/events.js';
 import { type EventLevel, type EventRow } from '../db/types.js';
 import { type AppLogger } from '../logger.js';
+import { redactText, redactUnknown } from '../redact.js';
 
 const ERROR_ID_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
@@ -46,15 +47,20 @@ export class EventsService {
 
   record(params: RecordEventParams): number {
     const ts = this.clock.nowMs();
+    const safeMessage = redactText(params.message);
+    const safeData =
+      params.data !== undefined && params.data !== null
+        ? (redactUnknown(params.data) as Record<string, unknown>)
+        : params.data;
     const logPayload = {
       eventType: params.type,
       userId: params.userId ?? undefined,
       chatId: params.chatId ?? undefined,
       command: params.command ?? undefined,
       errorId: params.errorId ?? undefined,
-      ...(params.data ? { data: params.data } : {}),
+      ...(safeData ? { data: safeData } : {}),
     };
-    this.logger[params.level](logPayload, params.message);
+    this.logger[params.level](logPayload, safeMessage);
 
     try {
       return this.repo.insert({
@@ -64,8 +70,8 @@ export class EventsService {
         userId: params.userId,
         chatId: params.chatId,
         command: params.command,
-        message: params.message,
-        data: params.data,
+        message: safeMessage,
+        data: safeData,
         errorId: params.errorId,
       });
     } catch (dbErr) {
