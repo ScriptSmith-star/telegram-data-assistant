@@ -177,7 +177,7 @@ def capture_live_data() -> dict[str, Any]:
                 "/price BTC",
                 "/click 1",
                 "/as 100000001",
-                "/approve 200000002",
+                "/click 1",
             ])
         )
 
@@ -424,7 +424,7 @@ def make_shot_welcome(data: dict[str, Any]) -> Image.Image:
     d = ImageDraw.Draw(img)
     draw_topbar(
         d,
-        "PROJECT 1 | TYPESCRIPT + GRAMMY + SQLITE",
+        "CORE BOT | TYPESCRIPT + GRAMMY + SQLITE",
         "Telegram Data Assistant — Access Control & Onboarding",
         "Live offline simulator output: default-deny gate, access request workflow, and idempotent owner approval.",
         BLUE,
@@ -440,25 +440,25 @@ def make_shot_welcome(data: dict[str, Any]) -> Image.Image:
     if restrict_box:
         cy = draw_bot_bubble(d, 58, cy, 560, restrict_box["lines"][:5], buttons=restrict_box["buttons"][:1], badge="BOT -> UNKNOWN USER (RESTRICTED)", badge_color=AMBER)
 
-    cy = draw_user_bubble(d, 760, cy, "/approve 200000002", "Owner")
+    cy = draw_user_bubble(d, 760, cy, "[Click] Approve (200000002)", "Owner")
     approve_box = next(
-        (b for b in reversed(data["welcome_boxes"]) if "approved" in "\n".join(b["lines"]).lower() or "member" in "\n".join(b["lines"]).lower()),
+        (b for b in reversed(data["welcome_boxes"]) if "access request for 200000002 approved" in "\n".join(b["lines"]).lower()),
         None,
     )
     if approve_box:
-        cy = draw_bot_bubble(d, 58, cy, 560, approve_box["lines"][:3], badge="BOT -> OWNER (APPROVED)", badge_color=GREEN)
+        cy = draw_bot_bubble(d, 58, cy, 560, approve_box["lines"][:3] + ["Idempotent: repeat clicks or requests send no duplicate notice."], badge="BOT -> OWNER (APPROVED)", badge_color=GREEN)
     else:
-        cy = draw_bot_bubble(d, 58, cy, 560, ["[OK] User 200000002 approved as member.", "Idempotent: repeat clicks or commands send no duplicate notice."], badge="BOT -> OWNER (APPROVED)", badge_color=GREEN)
+        cy = draw_bot_bubble(d, 58, cy, 560, ["[OK] Access request for 200000002 approved.", "Idempotent: repeat clicks or requests send no duplicate notice."], badge="BOT -> OWNER (APPROVED)", badge_color=GREEN)
 
     # Right architecture/highlights column
     rx, rw = 804, 436
     rounded(d, (rx, 102, rx + rw, 360), 16, fill=PANEL, outline=BORDER, width=1)
     d.text((rx + 22, 122), "Zero-Config Role-Based Gate", font=F_H3, fill=TEXT)
     bullets = [
-        ("Default-Deny Middleware", "Unknown users can only run /start and /join.", BLUE),
-        ("3-Tier Role Matrix", "Owner, Admin, and Member permissions with guards.", VIOLET),
+        ("Default-Deny Middleware", "Unknown users can only run /start, /help, and /join.", BLUE),
+        ("3-Tier Role Matrix", "Owner, Admin, and User permissions with guards.", VIOLET),
         ("Deduplicated Approvals", "Unique outbox keys prevent repeat admin pings.", GREEN),
-        ("Invite Codes & Blocklist", "/invite, /revoke, /block, /promote, /demote.", AMBER),
+        ("Invite Codes & Blocklist", "/invite, /removeuser, /block, /promote, /demote.", AMBER),
         ("Offline First, Real Telegram Ready", "Zero BOT_TOKEN needed locally; drop token for prod.", BLUE),
     ]
     by = 158
@@ -771,13 +771,13 @@ def make_shot_security(data: dict[str, Any]) -> Image.Image:
         d,
         "QUALITY | SECURITY | OBSERVABILITY",
         "Error Handling, Health Probes & Security Verification",
-        "Zero stack traces leaked to clients, 0 npm/pip audit vulns, 125 offline tests, and cross-module reconciliation.",
+        "Zero stack traces leaked to clients, 0 npm/pip audit vulns, 128 offline tests, and cross-module reconciliation.",
         RED,
     )
 
     # Top row: 4 summary counters
     stats = [
-        ("TOTAL TESTS", "125 PASS", "68 Vitest + 57 Pytest", GREEN),
+        ("TOTAL TESTS", "128 PASS", "71 Vitest + 57 Pytest", GREEN),
         ("E2E SMOKE", "8 / 8 PASS", "+ 3-module integration", BLUE),
         ("DEP AUDITS", "0 VULNS", "npm audit + pip-audit", GREEN),
         ("SECRET SCAN", "0 ISSUES", "169+ files scanned", VIOLET),
@@ -796,7 +796,7 @@ def make_shot_security(data: dict[str, Any]) -> Image.Image:
     left_lines = [
         ("# 1. Telegram Bot — Outage -> Friendly Ref ID", AMBER),
         ("> /simulate fail  ->  /price ADA", MUTED),
-        (f"[!] Could not fetch a quote for ADA right now", RED),
+        ("[!] Could not fetch a quote for ADA right now", RED),
         (f"    (ref {data['err_ref']}). Please try again shortly.", RED),
         ("    (No stack trace or internal error shown!)", MUTED),
         ("", MUTED),
@@ -868,12 +868,12 @@ def make_title_card() -> Image.Image:
     d.text((136, 266), "+ MarketPulse API + LedgerClean ETL", font=font(FONT_SANS_B, 30), fill=BLUE)
     d.text(
         (136, 326),
-        "Core Telegram bot + two companion Python modules with offline-first dev demos,\n125 automated tests, strict fail-closed staging/prod configs, and SHA-pinned CI.",
+        "Core Telegram bot + two companion Python modules with offline-first dev demos,\n128 automated tests, strict fail-closed staging/prod configs, and SHA-pinned CI.",
         font=F_TITLE_SUB,
         fill=MUTED,
     )
     cards = [
-        ("01  Telegram Bot (Core)", "Node 24 · TS · grammY · SQLite", "68 Vitest + 8 Smoke", BLUE),
+        ("01  Telegram Bot (Core)", "Node 24 · TS · grammY · SQLite", "71 Vitest + 8 Smoke", BLUE),
         ("02  MarketPulse API", "Companion · Python 3.11 · FastAPI", "31 Pytest · mypy strict", GREEN),
         ("03  LedgerClean ETL", "Companion · Python 3.11 · SQLite", "26 Pytest · mypy strict", VIOLET),
     ]
@@ -904,14 +904,14 @@ def make_closing_card() -> Image.Image:
         "terminal — offline & reproducible",
         [
             ("$ git clone https://github.com/ScriptSmith-star/telegram-data-assistant.git", TEXT),
-            ("$ npm install && npm run migrate && npm run simulate   # Project 1: Bot", GREEN),
-            ("$ cd projects/marketpulse-api && python scripts/demo.py # Project 2: API", BLUE),
+            ("$ npm install && npm run migrate && npm run simulate   # Core: Bot", GREEN),
+            ("$ cd projects/marketpulse-api && python scripts/demo.py # Companion: API", BLUE),
             ("$ cd projects/ledgerclean-etl && python -m ledgerclean ingest --input samples", VIOLET),
-            ("$ make verify   # 125 tests + 8 smoke + integration + security + pip-audit", AMBER),
+            ("$ make verify   # 128 tests + 8 smoke + integration + security + pip-audit", AMBER),
         ],
         line_h=28,
     )
-    d.text((170, 538), "125 Offline Tests  |  8/8 Smoke  |  0 npm/pip vulns  |  Node 24  |  Bilingual Docs (EN / FA)", font=F_SM_B, fill=MUTED)
+    d.text((170, 538), "128 Offline Tests  |  8/8 Smoke  |  0 npm/pip vulns  |  Node 24  |  Bilingual Docs (EN / FA)", font=F_SM_B, fill=MUTED)
     return img
 
 

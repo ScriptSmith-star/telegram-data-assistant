@@ -399,4 +399,22 @@ describe('alerts, outbox, digest, reports, and restart safety', () => {
     scheduler.start();
     await scheduler.stop();
   });
+
+  it('rejects unknown /digest options and malformed or overflowing /alert delete IDs cleanly', async () => {
+    const { bot, transport, repos } = setup();
+
+    await bot.handleUpdate(transport.makeTextUpdate({ userId: OWNER, text: '/digest bogus' }));
+    const digestReply = transport.lastMessageFor(OWNER)?.text ?? '';
+    expect(digestReply).toContain('Unknown option');
+    expect(digestReply).toContain('/digest [on|off|time HH:MM|now]');
+
+    for (const cmd of ['/alert delete', '/alert delete abc', '/alert delete 0', '/alert delete 99999999999999999999999999']) {
+      await bot.handleUpdate(transport.makeTextUpdate({ userId: OWNER, text: cmd }));
+      const reply = transport.lastMessageFor(OWNER)?.text ?? '';
+      expect(reply).toContain('/alert delete');
+      expect(reply).not.toContain('1e+');
+    }
+
+    expect(repos.events.query({ type: 'bot.error' })).toHaveLength(0);
+  });
 });

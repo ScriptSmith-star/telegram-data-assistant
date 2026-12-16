@@ -10,7 +10,7 @@
 
 | پروژه | مسئله‌ای که حل می‌کند | پشته و استاندارد | خروجی قابل لمس |
 | :--- | :--- | :--- | :--- |
-| **۱. Telegram Data Assistant** (`/`) | نیاز تیم‌ها به دستیار خصوصی تلگرام برای قیمت بازار، هشدار دقیقاً یک‌بار، گزارش دوره‌ای و تحلیل سریع فایل CSV بدون نشت داده به سرویس ثالث | Node.js 24+, TypeScript strict (ESM), grammY, SQLite WAL, `zod` v4, `pino`, `croner` | ربات کامل + شبیه‌ساز آفلاین (`src/simulate.ts`) + سرور `/health` و webhook (`413`/`400`) + قفل تک‌نمونه و بکاپ اتمی WAL + **۶۸ تست Vitest** + **۸/۸ Smoke** |
+| **۱. Telegram Data Assistant** (`/`) | نیاز تیم‌ها به دستیار خصوصی تلگرام برای قیمت بازار، هشدار دقیقاً یک‌بار، گزارش دوره‌ای و تحلیل سریع فایل CSV بدون نشت داده به سرویس ثالث | Node.js 24+, TypeScript strict (ESM), grammY, SQLite WAL, `zod` v4, `pino`, `croner` | ربات کامل + شبیه‌ساز آفلاین (`src/simulate.ts`) + سرور `/health` و webhook (`413`/`400`) + قفل تک‌نمونه و بکاپ اتمی WAL + **۷۱ تست Vitest** + **۸/۸ Smoke** |
 | **۲. MarketPulse API** (`projects/marketpulse-api` — ماژول همراه) | نیاز به API پایدار و استاندارد برای دریافت نرخ ارز/رمزارز با مقاومت در برابر قطعی بالادست، تحلیل سری زمانی و پروفایلینگ CSV/JSON | Python 3.11+, FastAPI, Pydantic v2, `httpx`, SQLite WAL, Uvicorn | ۱۶ endpoint (OpenAPI `/docs` در prod/staging پیش‌فرض غیرفعال) + `API_KEY` اجباری و `PROVIDER=live` پیش‌فرض + Circuit Breaker + Rate-Limit با پاک‌سازی خودکار + **۳۱ تست Pytest** |
 | **۳. LedgerClean ETL** (`projects/ledgerclean-etl` — ماژول همراه) | نیاز به تمیزسازی فایل‌های فروش چندارزی و نامنظم (CSV/TSV/JSON/JSONL) با فرمت‌های متفاوت اروپایی/آمریکایی، حذف تکراری، نام‌مستعارسازی ایمیل (Pseudonymization)، قرنطینه پاک‌سازی‌شده با TTL و تولید گزارش مدیریتی | Python 3.11+, Pydantic v2, SQLite Star Schema, HTML/SVG بدون وابستگی خارجی | ۶ دستور CLI (`ingest`, `report`, `runs`, `quarantine`, `purge-quarantine`, `verify`) + مهاجرت اتمی و بازپرکردن TTL + ۵ خروجی گزارشی + **۲۶ تست Pytest** |
 
@@ -54,9 +54,9 @@ flowchart LR
 
 | شاخص | مقدار فعلی | ابزار/دستور راستی‌آزمایی |
 | :--- | :---: | :--- |
-| تست‌های واحد و یکپارچه (آفلاین / شبیه‌ساز) | **۱۲۵ تست موفق** (۶۸ Vitest + ۵۷ Pytest) | `make verify` |
+| تست‌های واحد و یکپارچه (آفلاین / شبیه‌ساز) | **۱۲۸ تست موفق** (۷۱ Vitest + ۵۷ Pytest) | `make verify` |
 | سناریوی سرتاسری (E2E Smoke) | **۸ از ۸ موفق** (شامل بازیابی پس از ری‌استارت) | `npm run smoke` |
-| تست یکپارچگی سه‌پروژه‌ای | **PASS** (تطبیق سنت‌به‌سنت `$16,119.65`) | `python scripts/integration-check.py` |
+| تست یکپارچگی بین‌ماژولی | **PASS** (تطبیق سنت‌به‌سنت `$16,119.65`) | `python scripts/integration-check.py` |
 | آسیب‌پذیری‌های وابستگی Node و Python | **۰ آسیب‌پذیری** (`npm audit` = ۲۴۵ بسته lockfile؛ `pip-audit` = ۰) | `npm audit --audit-level=low` و `pip-audit` |
 | کیفیت و تایپ پایتون | **۰ خطا** در ۲۲ فایل ماژول | `ruff check . && mypy` (`strict`) |
 | اسکن اسرار و بهداشت مخزن | **۰ مورد** (توکن، `.env`، فایل DB، `TODO`) | `python scripts/security-check.py` |

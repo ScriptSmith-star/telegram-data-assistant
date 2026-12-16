@@ -36,8 +36,9 @@ async function sendTyping(ctx: BotContext): Promise<void> {
 }
 
 function formatUnknownSymbolReply(raw: string): string {
-  const suggestions = suggestSymbols(raw);
-  const lines = [`❓ Unknown symbol ${code(raw)}.`];
+  const display = raw.length > 32 ? `${raw.slice(0, 32)}…` : raw;
+  const suggestions = raw.length <= 32 ? suggestSymbols(raw) : [];
+  const lines = [`❓ Unknown symbol ${code(display)}.`];
   if (suggestions.length > 0) {
     lines.push(`Did you mean: ${suggestions.map(code).join(', ')}?`);
   }

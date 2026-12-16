@@ -308,4 +308,17 @@ describe('access control, update dedupe, rate limit, and error boundary', () => 
     await bot.handleUpdate(transport.makeTextUpdate({ userId: OWNER_ID, text: `/block ${USER_ID}` }));
     expect(transport.calls.some((c) => c.method === 'deleteMyCommands')).toBe(true);
   });
+
+  it('allows unknown users to view minimal public /help without leaking internal commands', async () => {
+    const { bot, transport, repos } = setup();
+
+    await bot.handleUpdate(transport.makeTextUpdate({ userId: STRANGER_ID, text: '/help' }));
+    const reply = transport.lastMessageFor(STRANGER_ID)?.text ?? '';
+    expect(reply).toContain('Help — Private Assistant');
+    expect(reply).toContain('/start');
+    expect(reply).toContain('/join');
+    expect(reply).not.toContain('/stats');
+    expect(reply).not.toContain('/price');
+    expect(repos.events.query({ type: 'auth.denied' })).toHaveLength(0);
+  });
 });

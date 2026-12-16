@@ -52,9 +52,10 @@ export function createAuthMiddleware(): MiddlewareFn<BotContext> {
       return;
     }
 
-    // Unknown or pending user: only /start and /join are allowed (plus req:access callback)
+    // Unknown or pending user: only /start, /help, and /join are allowed (plus req:access callback).
+    // messages.help(null) only lists /start and /join, so no internal commands are exposed.
     const cmd = ctx.commandName;
-    if (cmd === 'start' || cmd === 'join') {
+    if (cmd === 'start' || cmd === 'help' || cmd === 'join') {
       await next();
       return;
     }

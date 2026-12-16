@@ -26,7 +26,7 @@
 
 ### ج) کنترل کیفیت و قابلیت اطمینان
 - [x] تایپ‌چک و لینت سخت‌گیرانه در هر سه پروژه (`tsc --noEmit`, ESLint `recommendedTypeChecked`, `ruff`, `mypy --strict`) بدون خطا.
-- [x] **۱۲۵ تست واحد و یکپارچه** (۶۸ Vitest + ۳۱ Pytest API + ۲۶ Pytest ETL) + **۸/۸ Smoke E2E** + تست یکپارچگی JSON-محور با استخراج پویای ۲۲ توکن ایمیل نمونه (اجرا روی شبیه‌ساز، نه سرور واقعی تلگرام — چک‌لیست دستی تلگرام واقعی در `docs/STAGING_AND_WEBHOOK.fa.md`).
+- [x] **۱۲۸ تست واحد و یکپارچه** (۷۱ Vitest + ۳۱ Pytest API + ۲۶ Pytest ETL) + **۸/۸ Smoke E2E** + تست یکپارچگی JSON-محور با استخراج پویای ۲۲ توکن ایمیل نمونه (اجرا روی شبیه‌ساز، نه سرور واقعی تلگرام — چک‌لیست دستی تلگرام واقعی در `docs/STAGING_AND_WEBHOOK.fa.md`).
 - [x] صفر مورد `TODO` / `FIXME` / `XXX` / `HACK` در کد هسته (`src/`, `marketpulse/`, `ledgerclean/`).
 - [x] پیام‌های خطا برای کاربر بدون Stack Trace هستند و کد مرجع یکتا (`ERR-XXXXXX` در ربات و `MP-XXXXXX` در API) برمی‌گردانند.
 - [x] ردیف‌های خراب در ETL به جای متوقف کردن کل پردازش، در جدول `quarantine_rows` با کد دلیل ثبت می‌شوند.

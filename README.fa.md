@@ -1,10 +1,10 @@
 <div dir="rtl">
 
-# دستیار داده‌ای تلگرام — مجموعه سه‌پروژه‌ای پورتفولیو
+# دستیار داده‌ای تلگرام (Telegram Data Assistant) + ماژول‌های همراه
 
 [![CI](https://github.com/ScriptSmith-star/telegram-data-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/ScriptSmith-star/telegram-data-assistant/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-125%20unit%20%2B%208%20smoke-brightgreen)](#تست-و-راستی‌آزمایی)
+[![Tests](https://img.shields.io/badge/Tests-128%20unit%20%2B%208%20smoke-brightgreen)](#تست-و-راستی‌آزمایی)
 [![npm audit](https://img.shields.io/badge/npm%20audit-0%20vulnerabilities-brightgreen)](SECURITY.md)
 
 **زبان:** فارسی | [English (README.md)](README.md)
@@ -26,7 +26,7 @@
 
 | # | بخش | نقش | مسیر | پشته فنی | تست و کنترل کیفیت (آفلاین / شبیه‌ساز) |
 | :-: | :--- | :--- | :--- | :--- | :--- |
-| **۱** | **Telegram Data Assistant** | پروژه اصلی | `/` (ریشه) | Node 24+, TypeScript strict, grammY, SQLite WAL | `tsc`, ESLint, **۶۸ تست Vitest**, **۸/۸ Smoke E2E** |
+| **۱** | **Telegram Data Assistant** | پروژه اصلی | `/` (ریشه) | Node 24+, TypeScript strict, grammY, SQLite WAL | `tsc`, ESLint, **۷۱ تست Vitest**, **۸/۸ Smoke E2E** |
 | **۲** | **MarketPulse API** | ماژول همراه | [`projects/marketpulse-api/`](projects/marketpulse-api/README.md) | Python 3.11+, FastAPI, Pydantic v2, httpx, SQLite WAL | `ruff`, `mypy --strict`, **۳۱ تست Pytest**, دموی ASGI |
 | **۳** | **LedgerClean ETL** | ماژول همراه | [`projects/ledgerclean-etl/`](projects/ledgerclean-etl/README.md) | Python 3.11+, Pydantic v2, SQLite Star Schema, SVG | `ruff`, `mypy --strict`, **۲۶ تست Pytest**, CLI verify |
 | **+** | **یکپارچگی و امنیت** | راستی‌آزمایی | [`scripts/`](scripts/) | Python 3.11+ و Bash | تطبیق دقیق JSON (ETL → API → Bot) + اسکنر اسرار |
@@ -70,7 +70,7 @@ npm run simulate
 
 برای اتصال به تلگرام واقعی، فایل `.env.example` را به `.env` کپی کرده و `BOT_TOKEN` و `OWNER_TELEGRAM_ID` را تنظیم کنید (`npm run dev`).
 
-### ۲. پروژه دوم — MarketPulse API (FastAPI)
+### ۲. ماژول همراه — MarketPulse API (FastAPI)
 
 </div>
 
@@ -84,7 +84,7 @@ python -m marketpulse       # یا اجرای سرور HTTP به همراه Swag
 
 <div dir="rtl">
 
-### ۳. پروژه سوم — LedgerClean ETL (خط لوله داده و گزارش‌ساز)
+### ۳. ماژول همراه — LedgerClean ETL (خط لوله داده و گزارش‌ساز)
 
 </div>
 
@@ -104,7 +104,7 @@ python -m ledgerclean verify --db ./data/warehouse.db
 
 ## تست و راستی‌آزمایی
 
-برای اجرای همزمان تمامی بررسی‌های کیفیت، **۱۲۵ تست واحد و یکپارچه**، **۸/۸ تست دود (Smoke)**، **تطبیق مالی و رکوردی مبتنی بر JSON** (`$16,119.65` paid دقیقاً یکسان بین ETL و API، بررسی ۲۲ توکن ایمیل نمونه با ۰ نشت، و جمع کل ۲۴ ردیف بین ETL، API و شبیه‌ساز ربات)، `npm audit`، `pip-audit` و اسکنر امنیتی:
+برای اجرای همزمان تمامی بررسی‌های کیفیت، **۱۲۸ تست واحد و یکپارچه**، **۸/۸ تست دود (Smoke)**، **تطبیق مالی و رکوردی مبتنی بر JSON** (`$16,119.65` paid دقیقاً یکسان بین ETL و API، بررسی ۲۲ توکن ایمیل نمونه با ۰ نشت، و جمع کل ۲۴ ردیف بین ETL، API و شبیه‌ساز ربات)، `npm audit`، `pip-audit` و اسکنر امنیتی:
 
 </div>
 

@@ -14,7 +14,7 @@
 
 ```bash
 rm -rf /tmp/live-demo && mkdir -p /tmp/live-demo
-make verify   # اطمینان از سبز بودن هر ۱۲۵ تست و ۸/۸ smoke
+make verify   # اطمینان از سبز بودن هر ۱۲۸ تست و ۸/۸ smoke
 ```
 
 <div dir="rtl">
@@ -65,10 +65,11 @@ npm run simulate -- --db /tmp/live-demo/bot.db
 /as 222222222 Sara
 /alert BTC > 66000
 /as 100000001 Owner
-/simulate BTC 67500
-/jobs                   # هشدار ارسال می‌شود (بار اول)
+/simulate BTC 67500     # هشدار بلافاصله ارزیابی و یک‌بار ارسال می‌شود
+/jobs                   # تأیید نبود ارسال تکراری در چرخهٔ زمان‌بند
 /jobs                   # سکوت کامل (بدون ارسال تکراری!)
-/report today           # جدول با اسپارک‌لاین و دکمه Export CSV
+/as 222222222 Sara
+/report today           # جدول واچ‌لیست سارا با اسپارک‌لاین و دکمه Export CSV
 /file samples/sales.csv # تحلیل ۵۰×۱۰: تشخیص ۲ تکراری، ۶ ایمیل خالی و مقادیر پرت >3σ
 /click 1                # خروجی خلاصه CSV ایمن‌شده در برابر فرمول (CWE-1236)
 ```
@@ -95,23 +96,24 @@ npm run simulate -- --db /tmp/live-demo/bot.db
 
 ---
 
-## بخش ۴ — پروژه دوم و سوم: Python API و ETL (۱.۵ دقیقه)
+## بخش ۴ — ماژول‌های همراه پایتون: API و ETL (۱.۵ دقیقه)
 
-**پیام کلیدی برای کارفرما:** *«علاوه بر ربات، دو سرویس مستقل پایتون هم برای API تحلیلی و پاک‌سازی داده‌های چندارزی وجود دارد که با هم تطبیق دقیق دارند.»*
+**پیام کلیدی برای کارفرما:** *«علاوه بر ربات اصلی تلگرام، دو ماژول همراه پایتون (برای API تحلیلی و پاک‌سازی داده‌های چندارزی) هم در همین مخزن اضافه شده‌اند که با قرارداد مشترک ۱۸ دارایی و تست یکپارچگی دقیق کار می‌کنند (این دو ماژول به‌طور جداگانه به‌عنوان سرویس تولیدی مستقل تأیید نشده‌اند).»*
 
 </div>
 
 ```bash
-# پروژه ۲: MarketPulse API (FastAPI)
+# ماژول همراه ۱: MarketPulse API (FastAPI)
 .venv/bin/python projects/marketpulse-api/scripts/demo.py
 
-# پروژه ۳: LedgerClean ETL (اجرای اول + اجرای دوم برای نمایش Idempotency)
+# ماژول همراه ۲: LedgerClean ETL (اجرای اول + اجرای دوم برای نمایش Idempotency)
+# نکته: در محیط توسعه بدون LEDGERCLEAN_PII_SALT یک نمک موقت ساخته می‌شود؛ در staging/production تنظیم آن الزامی است.
 PYTHONPATH=projects/ledgerclean-etl .venv/bin/python -m ledgerclean ingest --input projects/ledgerclean-etl/samples --db /tmp/live-demo/wh.db
 PYTHONPATH=projects/ledgerclean-etl .venv/bin/python -m ledgerclean ingest --input projects/ledgerclean-etl/samples --db /tmp/live-demo/wh.db
 PYTHONPATH=projects/ledgerclean-etl .venv/bin/python -m ledgerclean report --db /tmp/live-demo/wh.db --out /tmp/live-demo/out
 PYTHONPATH=projects/ledgerclean-etl .venv/bin/python -m ledgerclean quarantine --db /tmp/live-demo/wh.db
 
-# تست یکپارچگی سه‌پروژه‌ای (ETL -> API -> Bot)
+# تست یکپارچگی بین‌ماژولی (ETL -> API -> Bot)
 .venv/bin/python scripts/integration-check.py
 ```
 

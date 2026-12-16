@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/ScriptSmith-star/telegram-data-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/ScriptSmith-star/telegram-data-assistant/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-125%20unit%20%2B%208%20smoke-brightgreen)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Tests-128%20unit%20%2B%208%20smoke-brightgreen)](#testing--verification)
 [![npm audit](https://img.shields.io/badge/npm%20audit-0%20vulnerabilities-brightgreen)](SECURITY.md)
 
 **Language:** English | [فارسی (README.fa.md)](README.fa.md)
@@ -19,7 +19,7 @@
 
 | # | Component | Role | Path | Stack | Automated Checks (Offline / Simulator) |
 | :-: | :--- | :--- | :--- | :--- | :--- |
-| **1** | **Telegram Data Assistant** | Core project | `/` (root) | Node 24+, TypeScript strict, grammY, SQLite WAL | `tsc`, ESLint, **68 Vitest**, **8/8 E2E smoke** |
+| **1** | **Telegram Data Assistant** | Core project | `/` (root) | Node 24+, TypeScript strict, grammY, SQLite WAL | `tsc`, ESLint, **71 Vitest**, **8/8 E2E smoke** |
 | **2** | **MarketPulse API** | Companion module | [`projects/marketpulse-api/`](projects/marketpulse-api/README.md) | Python 3.11+, FastAPI, Pydantic v2, httpx, SQLite WAL | `ruff`, `mypy --strict`, **31 Pytest**, ASGI demo |
 | **3** | **LedgerClean ETL** | Companion module | [`projects/ledgerclean-etl/`](projects/ledgerclean-etl/README.md) | Python 3.11+, Pydantic v2, SQLite star schema, inline SVG | `ruff`, `mypy --strict`, **26 Pytest**, CLI verify |
 | **+** | **Integration & Security** | Verification | [`scripts/`](scripts/) | Python 3.11+ & Bash | Strict JSON ETL → API → Bot reconciliation (22 sample email tokens checked) + secret scanner + `pip-audit` |
@@ -295,7 +295,7 @@ Run `npm run simulate` (or `npm run simulate -- --db ./data/demo.db`):
 
 ## Testing & Verification
 
-Run all checks across **all three components** (125 unit/integration tests + 8/8 smoke + cross-module JSON reconciliation + `npm audit` + `pip-audit` + security scanner):
+Run all checks across **all three components** (128 unit/integration tests + 8/8 smoke + cross-module JSON reconciliation + `npm audit` + `pip-audit` + security scanner):
 
 ```bash
 make verify
@@ -308,12 +308,12 @@ Or run Telegram Data Assistant checks individually (Node 24+ required; CI runs o
 npm run typecheck   # TypeScript strict check (src, tests, scripts)
 npm run lint        # ESLint with typescript-eslint type-checked rules
 npm run build       # Emit dist/ (also exercises compiled lock module in subprocess test)
-npm test            # Vitest suite (68 tests across 10 files, temp SQLite DB per test, fake clock, offline)
+npm test            # Vitest suite (71 tests across 10 files, temp SQLite DB per test, fake clock, offline)
 npm run smoke       # Full 8-step end-to-end demo script + restart persistence check
 npm audit           # Dependency audit (0 vulnerabilities)
 ```
 
-For Projects 2 & 3 independently, see [`projects/marketpulse-api/README.md`](projects/marketpulse-api/README.md) and [`projects/ledgerclean-etl/README.md`](projects/ledgerclean-etl/README.md).
+For the two companion modules independently, see [`projects/marketpulse-api/README.md`](projects/marketpulse-api/README.md) and [`projects/ledgerclean-etl/README.md`](projects/ledgerclean-etl/README.md).
 
 ---
 

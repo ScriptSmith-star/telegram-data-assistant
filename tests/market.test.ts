@@ -388,4 +388,22 @@ describe('market providers and resilient wrapper', () => {
     await bot.handleUpdate(transport.makeTextUpdate({ userId: 10, text: '/watch remove ETH' }));
     expect(dbCtx.repos.watchlist.listForUser(10).map((w) => w.symbol)).toEqual(['BTC', 'EUR']);
   });
+
+  it('truncates overly long unknown symbols in /price responses', async () => {
+    const dbCtx = makeCtx();
+    const transport = new MockTelegramTransport();
+    const config = parseConfig({ OWNER_TELEGRAM_ID: '10', LOG_LEVEL: 'silent' });
+    const { bot } = createBot({
+      db: dbCtx.db,
+      config,
+      clock: dbCtx.clock,
+      transport,
+    });
+
+    const huge = 'X'.repeat(180);
+    await bot.handleUpdate(transport.makeTextUpdate({ userId: 10, text: `/price ${huge}` }));
+    const reply = transport.lastMessageFor(10)?.text ?? '';
+    expect(reply).toContain(`${'X'.repeat(32)}…`);
+    expect(reply).not.toContain('X'.repeat(60));
+  });
 });

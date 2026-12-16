@@ -65,9 +65,18 @@ export function registerAlertCommands(bot: Bot<BotContext>): void {
     const user = ctx.dbUser!;
 
     // /alert delete <id>
-    const delMatch = /^(?:delete|del|rm|remove)\s+#?(\d+)$/i.exec(raw);
-    if (delMatch && delMatch[1]) {
-      const id = Number(delMatch[1]);
+    const delPrefix = /^(?:delete|del|rm|remove)(?:\s+(.*))?$/i.exec(raw);
+    if (delPrefix) {
+      const arg = (delPrefix[1] ?? '').trim();
+      const idMatch = /^#?(\d+)$/.exec(arg);
+      const id = idMatch && idMatch[1] ? Number(idMatch[1]) : Number.NaN;
+      if (!Number.isSafeInteger(id) || id <= 0) {
+        await replyHtml(
+          ctx,
+          'ℹ️ Usage: <code>/alert delete &lt;id&gt;</code> (positive alert ID — see /alerts)',
+        );
+        return;
+      }
       const deleted = ctx.container.alerts.deleteAlert(id, user.telegram_id);
       if (deleted) {
         await replyHtml(ctx, `🗑️ Deleted alert ${code('#' + String(id))}.`);

@@ -86,6 +86,15 @@ export function registerReportCommands(bot: Bot<BotContext>): void {
       return;
     }
 
+    if (sub !== '') {
+      const shown = sub.length > 32 ? `${sub.slice(0, 32)}…` : sub;
+      await replyHtml(
+        ctx,
+        `ℹ️ Unknown option ${code(shown)}.\nUsage: <code>/digest [on|off|time HH:MM|now]</code>`,
+      );
+      return;
+    }
+
     const state = user.digest_enabled ? '🟢 enabled' : '⚪ disabled';
     await replyHtml(
       ctx,
