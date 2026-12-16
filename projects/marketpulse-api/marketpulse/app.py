@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hmac
+import ipaddress
 import json
 import re
 import secrets
@@ -14,6 +15,7 @@ from fastapi import Depends, FastAPI, File, Header, Query, Request, Response, Up
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from marketpulse import __version__
@@ -22,7 +24,7 @@ from marketpulse.assets import ASSETS, convert_via_usd, get_asset, normalize_sym
 from marketpulse.config import Settings
 from marketpulse.db import Database, SnapshotRecord
 from marketpulse.errors import AppError, generate_error_id, utc_now_iso
-from marketpulse.logging_utils import configure_logging
+from marketpulse.logging_utils import configure_logging, redact_secrets
 from marketpulse.market_client import (
     BaseMarketClient,
     LiveMarketClient,
@@ -45,12 +47,38 @@ from marketpulse.schemas import (
 )
 
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_SAFE_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
 def _safe_filename(name: str | None) -> str:
     raw = (name or "upload.csv").replace("\\", "/").split("/")[-1]
     cleaned = _SAFE_FILENAME_RE.sub("_", raw).strip("._")
     return cleaned[:100] or "upload.csv"
+
+
+def _resolve_client_ip(request: Request, cfg: Settings) -> str:
+    peer = request.client.host if request.client and request.client.host else "unknown"
+    if not cfg.trust_proxy_headers or peer == "unknown":
+        return peer
+    trusted = cfg.trusted_proxy_networks
+    is_trusted = False
+    if trusted == "*":
+        is_trusted = True
+    else:
+        try:
+            peer_ip = ipaddress.ip_address(peer)
+            is_trusted = any(peer_ip in net for net in trusted)
+        except ValueError:
+            is_trusted = False
+    if not is_trusted:
+        return peer
+    xff = request.headers.get("x-forwarded-for", "")
+    if xff:
+        first = xff.split(",")[0].strip()
+        if first:
+            return first
+    xri = request.headers.get("x-real-ip", "").strip()
+    return xri or peer
 
 
 def _error_payload(
@@ -101,7 +129,12 @@ def create_app(
         upstream = MockMarketClient(clock_ms=now_fn)
 
     market = ResilientMarketClient(upstream, db, clock_ms=now_fn)
-    limiter = TokenBucketRateLimiter(cfg.rate_limit_per_min, clock_ms=now_fn)
+    limiter = TokenBucketRateLimiter(
+        cfg.rate_limit_per_min,
+        clock_ms=now_fn,
+        max_buckets=cfg.rate_limit_max_buckets,
+        idle_ttl_sec=cfg.rate_limit_idle_ttl_sec,
+    )
     started_at_ms = now_fn()
     metrics = {"requests_total": 0, "requests_5xx": 0, "requests_429": 0, "requests_401": 0}
 
@@ -124,6 +157,7 @@ def create_app(
     app.state.db = db
     app.state.market = market
     app.state.settings = cfg
+    app.state.limiter = limiter
 
     if cfg.cors_origin_list:
         app.add_middleware(
@@ -135,14 +169,16 @@ def create_app(
 
     @app.middleware("http")
     async def request_context_middleware(request: Request, call_next: Callable[[Request], Any]) -> Response:
-        req_id = request.headers.get("x-request-id") or secrets.token_hex(8)
+        raw_req_id = request.headers.get("x-request-id", "")
+        req_id = raw_req_id if _SAFE_REQUEST_ID_RE.match(raw_req_id) else secrets.token_hex(8)
         request.state.request_id = req_id
         t0 = time.perf_counter()
         metrics["requests_total"] += 1
 
-        # Rate limit all non-health API calls
+        # Rate limit all non-health API calls (never trusting spoofed forwarded headers
+        # unless TRUST_PROXY_HEADERS=true and the direct peer is in TRUSTED_PROXY_HOSTS).
         if request.url.path != "/health":
-            client_ip = request.client.host if request.client else "unknown"
+            client_ip = _resolve_client_ip(request, cfg)
             allowed, retry_after = limiter.allow(client_ip)
             if not allowed:
                 metrics["requests_429"] += 1
@@ -196,11 +232,13 @@ def create_app(
         req_id = getattr(request.state, "request_id", secrets.token_hex(8))
         err_id = generate_error_id()
         now = now_fn()
+        safe_msg = redact_secrets(exc.message)
         if exc.status_code >= 500:
-            db.record_event(ts_ms=now, level="ERROR", event_type=exc.code, error_id=err_id, request_id=req_id, message=exc.message)
+            db.record_event(ts_ms=now, level="ERROR", event_type=exc.code, error_id=err_id, request_id=req_id, message=safe_msg)
         return JSONResponse(
             status_code=exc.status_code,
-            content=_error_payload(error_id=err_id, code=exc.code, message=exc.message, request_id=req_id, now_ms=now, details=exc.details),
+            headers={"X-Content-Type-Options": "nosniff", "X-Request-ID": req_id},
+            content=_error_payload(error_id=err_id, code=exc.code, message=safe_msg, request_id=req_id, now_ms=now, details=exc.details),
         )
 
     @app.exception_handler(ProviderError)
@@ -208,9 +246,12 @@ def create_app(
         req_id = getattr(request.state, "request_id", secrets.token_hex(8))
         err_id = generate_error_id()
         now = now_fn()
-        db.record_event(ts_ms=now, level="ERROR", event_type="PROVIDER_UNAVAILABLE", error_id=err_id, request_id=req_id, message=str(exc))
+        safe_msg = redact_secrets(str(exc))
+        logger.warning("Upstream provider error", extra={"extra_data": {"error_id": err_id, "request_id": req_id, "detail": safe_msg}})
+        db.record_event(ts_ms=now, level="ERROR", event_type="PROVIDER_UNAVAILABLE", error_id=err_id, request_id=req_id, message=safe_msg)
         return JSONResponse(
             status_code=503,
+            headers={"X-Content-Type-Options": "nosniff", "X-Request-ID": req_id},
             content=_error_payload(
                 error_id=err_id,
                 code="PROVIDER_UNAVAILABLE",
@@ -224,9 +265,10 @@ def create_app(
     async def handle_validation_error(request: Request, exc: RequestValidationError) -> JSONResponse:
         req_id = getattr(request.state, "request_id", secrets.token_hex(8))
         err_id = generate_error_id()
-        issues = [{"loc": [str(p) for p in e.get("loc", ())], "msg": str(e.get("msg", ""))} for e in exc.errors()]
+        issues = [{"loc": [str(p) for p in e.get("loc", ())], "msg": redact_secrets(str(e.get("msg", "")))} for e in exc.errors()]
         return JSONResponse(
             status_code=422,
+            headers={"X-Content-Type-Options": "nosniff", "X-Request-ID": req_id},
             content=_error_payload(
                 error_id=err_id,
                 code="VALIDATION_ERROR",
@@ -243,10 +285,11 @@ def create_app(
         err_id = generate_error_id()
         return JSONResponse(
             status_code=exc.status_code,
+            headers={"X-Content-Type-Options": "nosniff", "X-Request-ID": req_id},
             content=_error_payload(
                 error_id=err_id,
                 code=f"HTTP_{exc.status_code}",
-                message=str(exc.detail),
+                message=redact_secrets(str(exc.detail)),
                 request_id=req_id,
                 now_ms=now_fn(),
             ),
@@ -268,6 +311,7 @@ def create_app(
         )
         return JSONResponse(
             status_code=500,
+            headers={"X-Content-Type-Options": "nosniff", "X-Request-ID": req_id},
             content=_error_payload(
                 error_id=err_id,
                 code="INTERNAL_ERROR",
@@ -425,8 +469,49 @@ def create_app(
         )
         return {"id": dataset_id, **summary}
 
-    @app.post("/api/v1/datasets/profile-json", tags=["datasets"], status_code=201, dependencies=auth_dep)
-    def profile_json(body: ProfileJsonRequest) -> dict[str, Any]:
+    @app.post(
+        "/api/v1/datasets/profile-json",
+        tags=["datasets"],
+        status_code=201,
+        dependencies=auth_dep,
+        openapi_extra={
+            "requestBody": {
+                "required": True,
+                "content": {"application/json": {"schema": ProfileJsonRequest.model_json_schema()}},
+            }
+        },
+    )
+    async def profile_json(request: Request) -> dict[str, Any]:
+        raw_cl = request.headers.get("content-length")
+        if raw_cl is not None:
+            try:
+                cl = int(raw_cl)
+            except ValueError as exc:
+                raise AppError("INVALID_CONTENT_LENGTH", "Invalid Content-Length header.", status_code=400) from exc
+            if cl < 0:
+                raise AppError("INVALID_CONTENT_LENGTH", "Invalid Content-Length header.", status_code=400)
+            if cl > cfg.max_profile_json_bytes:
+                raise AppError(
+                    "PAYLOAD_TOO_LARGE",
+                    f"JSON payload exceeds maximum allowed size of {cfg.max_profile_json_bytes} bytes.",
+                    status_code=413,
+                )
+        chunks: list[bytes] = []
+        total = 0
+        async for chunk in request.stream():
+            total += len(chunk)
+            if total > cfg.max_profile_json_bytes:
+                raise AppError(
+                    "PAYLOAD_TOO_LARGE",
+                    f"JSON payload exceeds maximum allowed size of {cfg.max_profile_json_bytes} bytes.",
+                    status_code=413,
+                )
+            chunks.append(chunk)
+        raw_bytes = b"".join(chunks)
+        try:
+            body = ProfileJsonRequest.model_validate_json(raw_bytes)
+        except ValidationError as exc:
+            raise RequestValidationError(exc.errors()) from exc
         fname = _safe_filename(body.filename)
         summary, row_dicts = profile_json_records(body.records, fname)
         dataset_id = f"ds_{secrets.token_hex(6)}"

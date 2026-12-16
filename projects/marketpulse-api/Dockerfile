@@ -4,6 +4,7 @@ FROM python:3.11-slim AS runner
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     APP_ENV=production \
+    PROVIDER=live \
     DATABASE_PATH=/app/data/marketpulse.db \
     HOST=0.0.0.0 \
     PORT=8000
