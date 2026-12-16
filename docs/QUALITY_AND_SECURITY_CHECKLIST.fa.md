@@ -13,7 +13,7 @@
 - [x] هر سه پروژه دارای `.env.example` با مقادیر نمونه شفاف هستند و در حالت توسعه بدون رمز کار می‌کنند.
 - [x] لاگ‌های ساختاریافته (`pino` در Node و `JsonFormatter` در Python) توکن ربات تلگرام، `api_key`، `authorization` و `secret` را به‌صورت خودکار سانسور (`[REDACTED]`) می‌کنند.
 - [x] مقایسه اسرار در زمان ثابت (Constant-Time) انجام می‌شود: `crypto.timingSafeEqual` برای `WEBHOOK_SECRET` در ربات و `hmac.compare_digest` برای `X-API-Key` در `MarketPulse API`.
-- [x] آسیب‌پذیری‌های وابستگی Node به **صفر** رسیده است (`npm audit --audit-level=low` = ۰ آسیب‌پذیری در ۲۲۳ بسته؛ `zod@^4.6.7`, `csv-parse@^7.0.3`, `vitest@^5.1.2`).
+- [x] آسیب‌پذیری‌های وابستگی Node و Python به **صفر** رسیده است (`npm audit --audit-level=low` = ۰ آسیب‌پذیری در ۲۴۵ بسته lockfile؛ `pip-audit --vulnerability-service pypi` = ۰ آسیب‌پذیری).
 - [x] محافظت در برابر تزریق فرمول در اکسل (**CWE-1236**) در **هر سه خروجی CSV** پیاده‌سازی و با تست خودکار اثبات شده است (`=`, `+`, `-`, `@`, `\t`, `\r` غیرعددی با `'` خنثی می‌شوند؛ اعداد منفی خالص مانند `-42.5` دست‌نخورده می‌مانند).
 - [x] تمام فایل‌های `Dockerfile` با کاربر غیر-root (`USER node` و `USER app`) اجرا می‌شوند و سرویس‌های دائمی دارای `HEALTHCHECK` هستند.
 - [x] فایل `SECURITY.md` با مسیر گزارش خصوصی آسیب‌پذیری (GitHub Private Vulnerability Reporting) و `.github/dependabot.yml` فعال است.
@@ -26,7 +26,7 @@
 
 ### ج) کنترل کیفیت و قابلیت اطمینان
 - [x] تایپ‌چک و لینت سخت‌گیرانه در هر سه پروژه (`tsc --noEmit`, ESLint `recommendedTypeChecked`, `ruff`, `mypy --strict`) بدون خطا.
-- [x] **۱۱۴ تست واحد و یکپارچه** (۶۳ Vitest + ۲۸ Pytest API + ۲۳ Pytest ETL) + **۸/۸ Smoke E2E** + تست یکپارچگی JSON-محور (اجرا روی شبیه‌ساز، نه سرور واقعی تلگرام — چک‌لیست دستی تلگرام واقعی در `docs/STAGING_AND_WEBHOOK.fa.md`).
+- [x] **۱۲۵ تست واحد و یکپارچه** (۶۸ Vitest + ۳۱ Pytest API + ۲۶ Pytest ETL) + **۸/۸ Smoke E2E** + تست یکپارچگی JSON-محور با استخراج پویای ۲۲ توکن ایمیل نمونه (اجرا روی شبیه‌ساز، نه سرور واقعی تلگرام — چک‌لیست دستی تلگرام واقعی در `docs/STAGING_AND_WEBHOOK.fa.md`).
 - [x] صفر مورد `TODO` / `FIXME` / `XXX` / `HACK` در کد هسته (`src/`, `marketpulse/`, `ledgerclean/`).
 - [x] پیام‌های خطا برای کاربر بدون Stack Trace هستند و کد مرجع یکتا (`ERR-XXXXXX` در ربات و `MP-XXXXXX` در API) برمی‌گردانند.
 - [x] ردیف‌های خراب در ETL به جای متوقف کردن کل پردازش، در جدول `quarantine_rows` با کد دلیل ثبت می‌شوند.

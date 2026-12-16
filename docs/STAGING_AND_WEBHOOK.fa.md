@@ -25,7 +25,7 @@ openssl rand -hex 32
 
 ## ۲. پیکربندی `.env` در Staging / Production
 
-ربات در `NODE_ENV=production` به‌صورت **fail-closed** عمل می‌کند (اگر `BOT_TOKEN` یا `OWNER_TELEGRAM_ID` خالی، نمونه یا برابر `100000001` باشد، یا `DEMO_MODE=true` یا `PROVIDER=mock` تنظیم شود، فرآیند با خطا متوقف می‌شود و وارد شبیه‌ساز نمی‌شود).
+ربات در هر دو حالت `NODE_ENV=staging` و `NODE_ENV=production` به‌صورت **fail-closed** عمل می‌کند (اگر `BOT_TOKEN` یا `OWNER_TELEGRAM_ID` خالی، نمونه، کم‌آنتروپی یا برابر `100000001` باشد، یا `DEMO_MODE=true` یا `PROVIDER=mock` تنظیم شود، یا `WEBHOOK_URL` از `http://`، دامنه `*.example.com` یا مسیر `/health` استفاده کند، فرآیند با خطا متوقف می‌شود و وارد شبیه‌ساز نمی‌شود).
 
 </div>
 

@@ -14,7 +14,7 @@
 
 ```bash
 rm -rf /tmp/live-demo && mkdir -p /tmp/live-demo
-make verify   # اطمینان از سبز بودن هر ۱۱۴ تست و ۸/۸ smoke
+make verify   # اطمینان از سبز بودن هر ۱۲۵ تست و ۸/۸ smoke
 ```
 
 <div dir="rtl">

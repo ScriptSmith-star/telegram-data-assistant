@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/ScriptSmith-star/telegram-data-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/ScriptSmith-star/telegram-data-assistant/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-114%20unit%20%2B%208%20smoke-brightgreen)](#testing--verification)
+[![Tests](https://img.shields.io/badge/Tests-125%20unit%20%2B%208%20smoke-brightgreen)](#testing--verification)
 [![npm audit](https://img.shields.io/badge/npm%20audit-0%20vulnerabilities-brightgreen)](SECURITY.md)
 
 **Language:** English | [فارسی (README.fa.md)](README.fa.md)
@@ -19,15 +19,16 @@
 
 | # | Component | Role | Path | Stack | Automated Checks (Offline / Simulator) |
 | :-: | :--- | :--- | :--- | :--- | :--- |
-| **1** | **Telegram Data Assistant** | Core project | `/` (root) | Node 24+, TypeScript strict, grammY, SQLite WAL | `tsc`, ESLint, **63 Vitest**, **8/8 E2E smoke** |
-| **2** | **MarketPulse API** | Companion module | [`projects/marketpulse-api/`](projects/marketpulse-api/README.md) | Python 3.11+, FastAPI, Pydantic v2, httpx, SQLite WAL | `ruff`, `mypy --strict`, **28 Pytest**, ASGI demo |
-| **3** | **LedgerClean ETL** | Companion module | [`projects/ledgerclean-etl/`](projects/ledgerclean-etl/README.md) | Python 3.11+, Pydantic v2, SQLite star schema, inline SVG | `ruff`, `mypy --strict`, **23 Pytest**, CLI verify |
-| **+** | **Integration & Security** | Verification | [`scripts/`](scripts/) | Python 3.11+ & Bash | Strict JSON ETL → API → Bot reconciliation + secret scanner |
+| **1** | **Telegram Data Assistant** | Core project | `/` (root) | Node 24+, TypeScript strict, grammY, SQLite WAL | `tsc`, ESLint, **68 Vitest**, **8/8 E2E smoke** |
+| **2** | **MarketPulse API** | Companion module | [`projects/marketpulse-api/`](projects/marketpulse-api/README.md) | Python 3.11+, FastAPI, Pydantic v2, httpx, SQLite WAL | `ruff`, `mypy --strict`, **31 Pytest**, ASGI demo |
+| **3** | **LedgerClean ETL** | Companion module | [`projects/ledgerclean-etl/`](projects/ledgerclean-etl/README.md) | Python 3.11+, Pydantic v2, SQLite star schema, inline SVG | `ruff`, `mypy --strict`, **26 Pytest**, CLI verify |
+| **+** | **Integration & Security** | Verification | [`scripts/`](scripts/) | Python 3.11+ & Bash | Strict JSON ETL → API → Bot reconciliation (22 sample email tokens checked) + secret scanner + `pip-audit` |
 
-> **Demo & testing transparency:**
-> - In development (`NODE_ENV` unset or `development`), every component runs locally with zero API keys; `PROVIDER=mock` labels all quotes/reports `(demo data)`.
-> - In `production`, all three components **fail closed** (no implicit demo simulator, mandatory `BOT_TOKEN` & `OWNER_TELEGRAM_ID`, mandatory `https://` + ≥32-byte `WEBHOOK_SECRET`, mandatory `API_KEY`, mandatory `LEDGERCLEAN_PII_SALT`).
-> - **CI tests run against `MockTelegramTransport`, not the live Telegram Bot API.** Complete the real-Telegram staging checklist in [`docs/STAGING_AND_WEBHOOK.fa.md`](docs/STAGING_AND_WEBHOOK.fa.md) before going live.
+> **Environment & readiness boundaries (read carefully):**
+> - **Offline demo / portfolio showcase (`development`):** Every component runs locally with zero API keys; `PROVIDER=mock` labels all quotes/reports `(demo data)`.
+> - **Controlled live staging (`staging`):** All three components **fail closed** identically to production (no simulator, mandatory credentials/salts, `PROVIDER=live` default, `mock` rejected, `https://` webhook + ≥32-byte `WEBHOOK_SECRET`). Run the manual real-Telegram checklist in [`docs/STAGING_AND_WEBHOOK.fa.md`](docs/STAGING_AND_WEBHOOK.fa.md) using dedicated test accounts and zero real customer data.
+> - **Production (`production`):** Requires completing live staging verification first, plus host TLS/reverse-proxy configuration, monitoring/backups, and independent deployment review for the two companion Python modules if deployed.
+> - **CI tests run against `MockTelegramTransport`, not the live Telegram Bot API or live CoinGecko/FX upstreams.**
 
 ## Documentation (Persian & English)
 
@@ -294,21 +295,21 @@ Run `npm run simulate` (or `npm run simulate -- --db ./data/demo.db`):
 
 ## Testing & Verification
 
-Run all checks across **all three projects** (104 unit/integration tests + 8/8 smoke + cross-project reconciliation + `npm audit` + security scanner):
+Run all checks across **all three components** (125 unit/integration tests + 8/8 smoke + cross-module JSON reconciliation + `npm audit` + `pip-audit` + security scanner):
 
 ```bash
 make verify
 # or: bash scripts/verify-all.sh
 ```
 
-Or run Project 1 checks individually:
+Or run Telegram Data Assistant checks individually (Node 24+ required; CI runs on Node 24):
 
 ```bash
 npm run typecheck   # TypeScript strict check (src, tests, scripts)
 npm run lint        # ESLint with typescript-eslint type-checked rules
-npm test            # Vitest suite (58 tests, temp SQLite DB per test, fake clock, offline)
+npm run build       # Emit dist/ (also exercises compiled lock module in subprocess test)
+npm test            # Vitest suite (68 tests across 10 files, temp SQLite DB per test, fake clock, offline)
 npm run smoke       # Full 8-step end-to-end demo script + restart persistence check
-npm run build       # Emit dist/
 npm audit           # Dependency audit (0 vulnerabilities)
 ```
 
@@ -344,7 +345,13 @@ For Projects 2 & 3 independently, see [`projects/marketpulse-api/README.md`](pro
 
 ```bash
 cp .env.example .env
-# Set BOT_TOKEN and OWNER_TELEGRAM_ID
+# The Docker image runs with NODE_ENV=production (fail-closed).
+# In .env, set:
+#   BOT_TOKEN=<token-from-botfather>
+#   OWNER_TELEGRAM_ID=<your-numeric-telegram-id>
+#   PROVIDER=live
+#   DEMO_MODE=false
+# (And if using webhooks: WEBHOOK_URL=https://... and WEBHOOK_SECRET=<openssl rand -hex 32>)
 docker compose up -d --build
 curl http://localhost:8080/health
 ```

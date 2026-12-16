@@ -2,6 +2,31 @@
 
 All notable changes to this repository follow [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Security & Hardening (PR #1 — Hardening Passes 1 & 2)
+- **Telegram Data Assistant (Core Bot):**
+  - Enforced fail-closed validation in **both** `NODE_ENV=staging` and `NODE_ENV=production` (mandatory non-placeholder/high-entropy `BOT_TOKEN` and `OWNER_TELEGRAM_ID != 100000001`, `PROVIDER=live` default / `mock` rejected, `DEMO_MODE=false` default / `true` rejected, offline simulator blocked, `https://` webhook URL rejecting `*.example.com` and `/health` collisions, `WEBHOOK_SECRET` `[A-Za-z0-9_-]{32,256}`).
+  - Upgraded to **Node 24** (`engines.node >=24.0.0`, `Dockerfile` `node:24-alpine`, `better-sqlite3@^13.2.0`, `@types/node@^24.19.5`).
+  - Fixed webhook oversized body handling (`> 2 MB`, both `Content-Length` and chunked transfer encoding) to flush HTTP `413` cleanly with `Connection: close` instead of triggering `ECONNRESET`; added safe URL parsing returning HTTP `400` on malformed targets.
+  - Added unified secret & PII redaction (`src/redact.ts`) wired into Pino (`src/logger.ts`), persisted SQLite events (`src/services/events.ts`), `errorBoundary.ts` owner alerts, fatal startup errors, and Telegram file-download errors (including embedded `api.telegram.org/(file/)?bot<TOKEN>` URLs, `Bearer`/`Basic`, API keys, webhook/session secrets, cookies, passwords, PII salts, emails, cards, and phones).
+  - Bounded in-memory `lastNoticeAt` (`auth.ts`) and rate-limit `buckets` (`rateLimit.ts`) maps with eviction.
+  - Made `scripts/sqlite-backup.ts` **atomic** (temp file + WAL checkpoint to `DELETE` journal mode + `integrity_check` & `foreign_key_check` + atomic rename, preserving any prior valid backup on failure) and added a `restore` command with active-lock guard; wrapped `fs.closeSync` in `try/finally` in `src/db/lock.ts`.
+- **MarketPulse API (Companion Module):**
+  - Made `PROVIDER` default to `live` in `APP_ENV=staging` and `APP_ENV=production` (and rejected `PROVIDER=mock` in strict envs; `Dockerfile` sets `PROVIDER=live`).
+  - Enforced mandatory strong `API_KEY` (≥ 32 chars, ≥ 8 distinct chars, placeholders rejected) in `staging`/`production`, disabling `/docs`, `/redoc`, and `/openapi.json` by default unless `ENABLE_DOCS=true`.
+  - Redacted `JsonFormatter` `extra_data` (recursively) plus `ProviderError`/`AppError` messages stored in SQLite; replaced the false-confidence root `caplog` test with a direct `StreamHandler` attached to `logging.getLogger("marketpulse")`.
+  - Upgraded `TokenBucketRateLimiter` to bounded `OrderedDict` with idle-TTL & LRU eviction; added explicit opt-in proxy-header trust (`TRUST_PROXY_HEADERS=false` by default, `TRUSTED_PROXY_HOSTS` IP/CIDR allowlist, matched in Uvicorn `__main__.py`); added streaming byte cap (`MAX_PROFILE_JSON_BYTES`, default 5 MB, HTTP `413`) on `POST /api/v1/datasets/profile-json`.
+- **LedgerClean ETL (Companion Module):**
+  - Removed hardcoded legacy dev salt; enforced strong `LEDGERCLEAN_PII_SALT` in `staging`/`production` (ephemeral random salt in `development` with warning); disabled `--pii-salt` CLI flag to prevent process-argument exposure (use `LEDGERCLEAN_PII_SALT` or `--pii-salt-file`).
+  - Added sanitized quarantine payload (allowlisted non-PII diagnostic fields, no raw PII or verbatim malformed JSONL lines) with validated retention TTL (`1–3650` days, explicit exit 2 on invalid env/flag), migration `002_quarantine_retention.sql`, and migration `003_backfill_quarantine_expiry.sql` backfilling legacy `NULL` `expires_at_ms` rows (plus `--include-unbounded` in `purge-quarantine`).
+  - Replaced `executescript()` in `Warehouse.migrate()` with explicit `BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK` per-statement execution for atomic DDL rollback; added `DEFAULT_MAX_FILE_BYTES` (25 MB) cap in `extract.py`; scrubbed `etl_runs.error_message` and `fx_source` query strings; expanded `verify_integrity()` to scan `dim_products` and `etl_runs`; added IPv4 and leading-zero compact phone detection/scrubbing.
+  - Added `X-API-Key` header (`LEDGERCLEAN_FX_API_KEY`), HTTP(S)-only scheme validation, and explicit `--fx-fallback` flag (accurate docstring matching fail-loud default) in `fx.py`.
+- **CI, Verification & Docs:**
+  - Pinned all 5 GitHub Actions in `.github/workflows/ci.yml` to immutable commit SHAs; added `staging` fail-closed checks, SQLite backup/restore CLI checks, and `pip-audit --vulnerability-service pypi`.
+  - Updated `scripts/integration-check.py` to dynamically extract all valid/malformed email tokens and raw email-column values from sample inputs (`22` tokens verified, `0` leaked across exports and SQLite tables), and updated `scripts/security-check.py` to check all Dockerfiles for deprecated Node base images.
+  - Fixed `Makefile` `.venv` tool path resolution, added `pythonpath = ["."]` to both Python `pyproject.toml` files, aligned all bilingual docs & `SECURITY.md` with companion-module framing, pseudonymization terminology, accurate test counts (**125 unit/integration + 8/8 smoke**), and regenerated demo media.
+
 ## [1.1.0] - 2026-12-15
 
 ### Added

@@ -120,10 +120,13 @@ def main() -> int:
                 if TODO_RE.search(line):
                     issues.append(f"[TODO/STUB] {rel_code}:{idx}: {line.strip()[:80]}")
 
-    # Guard against deprecated Node 20 base images in Dockerfiles
-    root_df = ROOT / "Dockerfile"
-    if root_df.exists() and re.search(r"FROM\s+node:20\b", root_df.read_text(encoding="utf-8")):
-        issues.append("[DOCKER] Dockerfile still uses deprecated node:20 base image")
+    # Guard against deprecated Node base images across ALL Dockerfiles in the repo
+    for df_path in sorted(ROOT.rglob("Dockerfile*")):
+        if any(part in SKIP_DIRS for part in df_path.parts) or not df_path.is_file():
+            continue
+        df_text = df_path.read_text(encoding="utf-8", errors="ignore")
+        if re.search(r"FROM\s+node:(16|18|20)\b", df_text):
+            issues.append(f"[DOCKER] {df_path.relative_to(ROOT)} uses deprecated Node base image (require Node 24+)")
 
     # Check Dockerfiles run as non-root USER
     dockerfiles = [

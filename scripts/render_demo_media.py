@@ -240,9 +240,11 @@ def capture_live_data() -> dict[str, Any]:
         sys.path.insert(0, str(ROOT / "projects" / "ledgerclean-etl"))
         from ledgerclean.report import generate_reports  # type: ignore[import-not-found]
         from ledgerclean.warehouse import Warehouse  # type: ignore[import-not-found]
+        import secrets as _secrets
+        ephemeral_salt = _secrets.token_hex(32)
         wh = Warehouse(str(tmp_p / "wh.db"))
-        r1 = wh.ingest_path(ROOT / "projects" / "ledgerclean-etl" / "samples", pii_salt="demo-salt")
-        r2 = wh.ingest_path(ROOT / "projects" / "ledgerclean-etl" / "samples", pii_salt="demo-salt")
+        r1 = wh.ingest_path(ROOT / "projects" / "ledgerclean-etl" / "samples", pii_salt=ephemeral_salt)
+        r2 = wh.ingest_path(ROOT / "projects" / "ledgerclean-etl" / "samples", pii_salt=ephemeral_salt)
         lc_summary = generate_reports(wh, tmp_p / "lc-out")
         lc_verify = wh.verify_integrity()
         lc_q = wh.list_quarantine(limit=10)
@@ -538,7 +540,7 @@ def make_shot_market(data: dict[str, Any]) -> Image.Image:
             if s_ln.startswith("Generated "):
                 s_ln = s_ln.replace("Crypto in USD, fiat per 1 USD", "Crypto: USD | Fiat: /USD")
             if s_ln.startswith("Summary:"):
-                s_ln = s_ln.replace("across 3 assets. ", "").replace("([+] ^ ", "(^ ")
+                s_ln = s_ln.replace(" across 3 assets. ", ". ").replace("([+] ^ ", "(^ ")
             col = GREEN if "+" in s_ln or "^" in s_ln else (RED if " v " in s_ln else TEXT)
             rep_lines.append((s_ln[:64], col))
     rep_lines += [
@@ -656,18 +658,18 @@ def make_shot_python(data: dict[str, Any]) -> Image.Image:
     d = ImageDraw.Draw(img)
     draw_topbar(
         d,
-        "PROJECTS 2 & 3 | PYTHON 3.11+ | FASTAPI & ETL",
-        "Python Companion Suite: MarketPulse API & LedgerClean ETL",
-        "Both projects are standalone, strictly typed (mypy --strict), linted (ruff), tested (46 pytest), and run 100% offline.",
+        "PYTHON 3.11+ | FASTAPI & ETL",
+        "Companion Modules: MarketPulse API & LedgerClean ETL",
+        "In-repo companion modules — strictly typed (mypy --strict), linted (ruff), tested (57 pytest), and offline-first in dev.",
         AMBER,
     )
 
     # LEFT: MarketPulse API
     lx, lw = 40, 585
     rounded(d, (lx, 102, lx + lw, 682), 16, fill=PANEL, outline=BORDER, width=1)
-    d.text((lx + 22, 120), "Project 2 — MarketPulse API", font=F_H3, fill=BLUE)
+    d.text((lx + 22, 120), "Companion — MarketPulse API", font=F_H3, fill=BLUE)
     d.text((lx + 22, 144), "FastAPI + Pydantic v2 + SQLite WAL + httpx", font=F_XS, fill=MUTED)
-    pill(d, lx + lw - 168, 122, "26/26 PYTEST PASS", (18, 62, 48), GREEN, F_XS)
+    pill(d, lx + lw - 168, 122, "31/31 PYTEST PASS", (18, 62, 48), GREEN, F_XS)
 
     mp = data["mp"]
     btc_q = next((q for q in mp["quotes"]["quotes"] if q["symbol"] == "BTC"), {})
@@ -696,10 +698,10 @@ def make_shot_python(data: dict[str, Any]) -> Image.Image:
         ("POST /api/v1/datasets/upload  (sales.csv)", GREEN),
         (f'  id="{mp["dataset_summary"]["id"]}" rows=50 cols=10 dups=2', TEXT),
         ("", MUTED),
-        ("$ ruff check . && mypy marketpulse && pytest", AMBER),
+        ("$ ruff check . && mypy marketpulse tests && pytest", AMBER),
         ("  ruff: All checks passed!", GREEN),
-        ("  mypy --strict: 0 issues in 13 source files", GREEN),
-        ("  pytest: 26 passed | X-API-Key + rate limit + 503", GREEN),
+        ("  mypy --strict: 0 issues in 16 source files", GREEN),
+        ("  pytest: 31 passed | auth + eviction + 413 + 503", GREEN),
     ]
     draw_terminal(d, lx + 18, 174, lw - 36, 424, "marketpulse-api — live ASGI output", mp_lines, line_h=15)
 
@@ -712,9 +714,9 @@ def make_shot_python(data: dict[str, Any]) -> Image.Image:
     # RIGHT: LedgerClean ETL
     rx, rw = 655, 585
     rounded(d, (rx, 102, rx + rw, 682), 16, fill=PANEL, outline=BORDER, width=1)
-    d.text((rx + 22, 120), "Project 3 — LedgerClean ETL", font=F_H3, fill=VIOLET)
+    d.text((rx + 22, 120), "Companion — LedgerClean ETL", font=F_H3, fill=VIOLET)
     d.text((rx + 22, 144), "Python CLI + Pydantic v2 + SQLite Star Schema + SVG", font=F_XS, fill=MUTED)
-    pill(d, rx + rw - 168, 122, "20/20 PYTEST PASS", (18, 62, 48), GREEN, F_XS)
+    pill(d, rx + rw - 168, 122, "26/26 PYTEST PASS", (18, 62, 48), GREEN, F_XS)
 
     lc_k = data["lc_summary"]["kpis"]
     r1 = data["lc_r1"]
@@ -769,16 +771,16 @@ def make_shot_security(data: dict[str, Any]) -> Image.Image:
         d,
         "QUALITY | SECURITY | OBSERVABILITY",
         "Error Handling, Health Probes & Security Verification",
-        "Zero stack traces leaked to clients, 0 npm audit vulnerabilities, 104 automated tests, and cross-project reconciliation.",
+        "Zero stack traces leaked to clients, 0 npm/pip audit vulns, 125 offline tests, and cross-module reconciliation.",
         RED,
     )
 
     # Top row: 4 summary counters
     stats = [
-        ("TOTAL TESTS", "104 PASS", "58 Vitest + 46 Pytest", GREEN),
-        ("E2E SMOKE", "8 / 8 PASS", "+ 3-project integration", BLUE),
-        ("NPM AUDIT", "0 VULNS", "223 packages checked", GREEN),
-        ("SECRET SCAN", "0 ISSUES", "136+ files scanned", VIOLET),
+        ("TOTAL TESTS", "125 PASS", "68 Vitest + 57 Pytest", GREEN),
+        ("E2E SMOKE", "8 / 8 PASS", "+ 3-module integration", BLUE),
+        ("DEP AUDITS", "0 VULNS", "npm audit + pip-audit", GREEN),
+        ("SECRET SCAN", "0 ISSUES", "169+ files scanned", VIOLET),
     ]
     sw = (W - 80 - 42) // 4
     for i, (lbl, val, sub, col) in enumerate(stats):
@@ -820,13 +822,13 @@ def make_shot_security(data: dict[str, Any]) -> Image.Image:
     d.text((rx + 22, 238), "Security & Privacy Controls Verified", font=F_H3, fill=TEXT)
     checks = [
         ("CWE-1236 Formula Guard", "Neutralized in all 3 CSV exporters"),
-        ("PII Mask & Salted Hash", "s***r@n***.example + SHA-256 (0 raw)"),
+        ("PII Pseudonymization", "s***r@n***.example + salted SHA-256"),
         ("Constant-Time Secrets", "timingSafeEqual & hmac.compare_digest"),
-        ("Log Redaction", "Tokens, API keys & auth headers masked"),
-        ("Rate Limit & Size Caps", "429 + Retry-After, 1-2 MB, 100k rows"),
+        ("Log Redaction", "Tokens, URLs, keys & extra_data masked"),
+        ("Rate Limit & Size Caps", "Evicting buckets, 429, 413 (2-5 MB)"),
         ("HTTP Security Headers", "nosniff, DENY, no-referrer, no-store"),
         ("Non-Root Dockerfiles", "All 3 images run as non-root USER"),
-        ("CI Pipeline Ready", "Node 20, Python 3.11/3.12, Docker"),
+        ("CI Pipeline Ready", "Node 24, Python 3.11/3.12, SHA-pinned"),
     ]
     cy = 272
     for title, desc in checks:
@@ -866,14 +868,14 @@ def make_title_card() -> Image.Image:
     d.text((136, 266), "+ MarketPulse API + LedgerClean ETL", font=font(FONT_SANS_B, 30), fill=BLUE)
     d.text(
         (136, 326),
-        "Three standalone, production-structured projects with offline-first demos,\n104 automated tests, strict typing, security hardening, and zero-config setup.",
+        "Core Telegram bot + two companion Python modules with offline-first dev demos,\n125 automated tests, strict fail-closed staging/prod configs, and SHA-pinned CI.",
         font=F_TITLE_SUB,
         fill=MUTED,
     )
     cards = [
-        ("01  Telegram Bot", "Node 20 · TS · grammY · SQLite", "58 Vitest + 8 Smoke", BLUE),
-        ("02  MarketPulse API", "Python 3.11 · FastAPI · httpx", "26 Pytest · mypy strict", GREEN),
-        ("03  LedgerClean ETL", "Python 3.11 · Star Schema · SVG", "20 Pytest · mypy strict", VIOLET),
+        ("01  Telegram Bot (Core)", "Node 24 · TS · grammY · SQLite", "68 Vitest + 8 Smoke", BLUE),
+        ("02  MarketPulse API", "Companion · Python 3.11 · FastAPI", "31 Pytest · mypy strict", GREEN),
+        ("03  LedgerClean ETL", "Companion · Python 3.11 · SQLite", "26 Pytest · mypy strict", VIOLET),
     ]
     cw = 310
     for i, (t, s, b, col) in enumerate(cards):
@@ -905,11 +907,11 @@ def make_closing_card() -> Image.Image:
             ("$ npm install && npm run migrate && npm run simulate   # Project 1: Bot", GREEN),
             ("$ cd projects/marketpulse-api && python scripts/demo.py # Project 2: API", BLUE),
             ("$ cd projects/ledgerclean-etl && python -m ledgerclean ingest --input samples", VIOLET),
-            ("$ make verify   # 104 tests + 8 smoke + integration + security scan", AMBER),
+            ("$ make verify   # 125 tests + 8 smoke + integration + security + pip-audit", AMBER),
         ],
         line_h=28,
     )
-    d.text((170, 538), "104 Automated Tests  |  8/8 Smoke  |  0 npm audit vulns  |  MIT Licensed  |  Bilingual Docs (EN / FA)", font=F_SM_B, fill=MUTED)
+    d.text((170, 538), "125 Offline Tests  |  8/8 Smoke  |  0 npm/pip vulns  |  Node 24  |  Bilingual Docs (EN / FA)", font=F_SM_B, fill=MUTED)
     return img
 
 

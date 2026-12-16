@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/ScriptSmith-star/telegram-data-assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/ScriptSmith-star/telegram-data-assistant/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Tests](https://img.shields.io/badge/Tests-114%20unit%20%2B%208%20smoke-brightgreen)](#تست-و-راستی‌آزمایی)
+[![Tests](https://img.shields.io/badge/Tests-125%20unit%20%2B%208%20smoke-brightgreen)](#تست-و-راستی‌آزمایی)
 [![npm audit](https://img.shields.io/badge/npm%20audit-0%20vulnerabilities-brightgreen)](SECURITY.md)
 
 **زبان:** فارسی | [English (README.md)](README.md)
@@ -13,7 +13,7 @@
 
 > **توضیح شفاف درباره محدوده مخزن:** پوشه‌های `projects/marketpulse-api/` و `projects/ledgerclean-etl/` **ماژول‌های همراه (Python 3.11+)** هستند که در جریان توسعه اولیه کنار ربات اضافه شده‌اند و به‌دلیل اشتراک قرارداد ۱۸ دارایی و تست یکپارچگی فعلاً در این مخزن نگه‌داری می‌شوند (در صورت تمایل در آینده می‌توان آن‌ها را به مخازن جداگانه منتقل کرد). این دو ماژول به‌طور جداگانه به‌عنوان سرویس‌های تولیدی مستقل تأیید نشده‌اند و در صورت استقرار باید با پیکربندی امنیتی خود (`API_KEY` و `LEDGERCLEAN_PII_SALT`) اجرا شوند.
 
-در محیط توسعه (`development`)، هر سه بخش **بدون نیاز به توکن تلگرام یا کلید API** و با شبیه‌ساز/داده `mock` اجرا می‌شوند؛ در محیط `production` هر سه بخش به‌صورت **fail-closed** عمل می‌کنند و بدون تنظیم کلیدها/اسرار معتبر متوقف می‌شوند.
+در محیط توسعه (`development`)، هر سه بخش **بدون نیاز به توکن تلگرام یا کلید API** و با شبیه‌ساز/داده `mock` اجرا می‌شوند؛ در محیط‌های `staging` و `production` هر سه بخش به‌صورت **fail-closed** عمل می‌کنند و بدون تنظیم کلیدها/اسرار معتبر متوقف می‌شوند (`PROVIDER=live` پیش‌فرض و `mock` رد می‌شود).
 
 ![پیش‌نمایش متحرک دمو](docs/demo/demo-preview.gif)
 
@@ -26,9 +26,9 @@
 
 | # | بخش | نقش | مسیر | پشته فنی | تست و کنترل کیفیت (آفلاین / شبیه‌ساز) |
 | :-: | :--- | :--- | :--- | :--- | :--- |
-| **۱** | **Telegram Data Assistant** | پروژه اصلی | `/` (ریشه) | Node 24+, TypeScript strict, grammY, SQLite WAL | `tsc`, ESLint, **۶۳ تست Vitest**, **۸/۸ Smoke E2E** |
-| **۲** | **MarketPulse API** | ماژول همراه | [`projects/marketpulse-api/`](projects/marketpulse-api/README.md) | Python 3.11+, FastAPI, Pydantic v2, httpx, SQLite WAL | `ruff`, `mypy --strict`, **۲۸ تست Pytest**, دموی ASGI |
-| **۳** | **LedgerClean ETL** | ماژول همراه | [`projects/ledgerclean-etl/`](projects/ledgerclean-etl/README.md) | Python 3.11+, Pydantic v2, SQLite Star Schema, SVG | `ruff`, `mypy --strict`, **۲۳ تست Pytest**, CLI verify |
+| **۱** | **Telegram Data Assistant** | پروژه اصلی | `/` (ریشه) | Node 24+, TypeScript strict, grammY, SQLite WAL | `tsc`, ESLint, **۶۸ تست Vitest**, **۸/۸ Smoke E2E** |
+| **۲** | **MarketPulse API** | ماژول همراه | [`projects/marketpulse-api/`](projects/marketpulse-api/README.md) | Python 3.11+, FastAPI, Pydantic v2, httpx, SQLite WAL | `ruff`, `mypy --strict`, **۳۱ تست Pytest**, دموی ASGI |
+| **۳** | **LedgerClean ETL** | ماژول همراه | [`projects/ledgerclean-etl/`](projects/ledgerclean-etl/README.md) | Python 3.11+, Pydantic v2, SQLite Star Schema, SVG | `ruff`, `mypy --strict`, **۲۶ تست Pytest**, CLI verify |
 | **+** | **یکپارچگی و امنیت** | راستی‌آزمایی | [`scripts/`](scripts/) | Python 3.11+ و Bash | تطبیق دقیق JSON (ETL → API → Bot) + اسکنر اسرار |
 
 > **شفافیت تست و داده‌های دمو:**
@@ -104,7 +104,7 @@ python -m ledgerclean verify --db ./data/warehouse.db
 
 ## تست و راستی‌آزمایی
 
-برای اجرای همزمان تمامی بررسی‌های کیفیت، **۱۱۴ تست واحد و یکپارچه**، **۸/۸ تست دود (Smoke)**، **تطبیق مالی و رکوردی مبتنی بر JSON** (`$16,119.65` paid دقیقاً یکسان بین ETL و API و جمع کل ۲۴ ردیف بین ETL، API و شبیه‌ساز ربات)، `npm audit` و اسکنر امنیتی:
+برای اجرای همزمان تمامی بررسی‌های کیفیت، **۱۲۵ تست واحد و یکپارچه**، **۸/۸ تست دود (Smoke)**، **تطبیق مالی و رکوردی مبتنی بر JSON** (`$16,119.65` paid دقیقاً یکسان بین ETL و API، بررسی ۲۲ توکن ایمیل نمونه با ۰ نشت، و جمع کل ۲۴ ردیف بین ETL، API و شبیه‌ساز ربات)، `npm audit`، `pip-audit` و اسکنر امنیتی:
 
 </div>
 
